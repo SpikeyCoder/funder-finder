@@ -19,6 +19,7 @@ import { isGrantWriterUploadPath, uploadText } from '../_shared/upload_text.ts';
 import { analyzeStyle, type StyleGuide } from './style-analysis.ts';
 import { performResearch, type ResearchData } from './research.ts';
 import { buildPrompt } from './prompt-builder.ts';
+import { CLAUDE_REQUEST, claudeHeaders, draftEventFromLine } from './claude.ts';
 import { authFromRequest, adminClient } from "../_shared/auth.ts";
 import { ipRateLimit } from "../_shared/rate_limit.ts";
 
@@ -351,15 +352,10 @@ Deno.serve(async (req) => {
             'https://api.anthropic.com/v1/messages',
             {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-api-key': ANTHROPIC_API_KEY,
-                'anthropic-version': '2023-06-01',
-              },
+              headers: claudeHeaders(ANTHROPIC_API_KEY),
               body: JSON.stringify({
-                model: 'claude-sonnet-4-5-20250929',
-                max_tokens: 8192,
-                temperature: 0.7,
+                ...CLAUDE_REQUEST,
+                max_tokens: 16000,
                 stream: true,
                 system,
                 messages: [{ role: 'user', content: userMessage }],
@@ -372,14 +368,14 @@ Deno.serve(async (req) => {
             console.error('Claude API error:', claudeResponse.status, errBody);
             send(sseEvent({ error: `AI generation failed (${claudeResponse.status})` }));
             send(sseDone());
-            controller.close();
-            return;
+            return; // `finally` closes the stream
           }
 
           // Parse Claude SSE stream
           const reader = claudeResponse.body!.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
+          let hasText = false;
 
           while (true) {
             const { done: readerDone, value } = await reader.read();
@@ -390,26 +386,10 @@ Deno.serve(async (req) => {
             buffer = lines.pop() || '';
 
             for (const line of lines) {
-              if (!line.startsWith('data: ')) continue;
-              const data = line.slice(6).trim();
-              if (data === '[DONE]') continue;
-
-              try {
-                const parsed = JSON.parse(data);
-
-                if (parsed.type === 'content_block_delta') {
-                  const text = parsed.delta?.text;
-                  if (text) {
-                    send(sseEvent({ text }));
-                  }
-                }
-
-                if (parsed.type === 'message_stop') {
-                  // Generation complete
-                }
-              } catch {
-                // Ignore parse errors from partial chunks
-              }
+              const event = draftEventFromLine(line, hasText);
+              if (!event) continue;
+              if ('text' in event) hasText = true;
+              send(sseEvent(event));
             }
           }
 
