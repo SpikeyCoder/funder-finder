@@ -5,6 +5,8 @@
  * structured style information (tone, structure, formatting patterns).
  */
 
+import { CLAUDE_REQUEST, claudeHeaders, textFromMessage } from './claude.ts';
+
 export interface StyleGuide {
   sectionOrder: string[];
   avgSectionWordCount: number;
@@ -45,15 +47,10 @@ export async function analyzeStyle(
   try {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': anthropicApiKey,
-        'anthropic-version': '2023-06-01',
-      },
+      headers: claudeHeaders(anthropicApiKey),
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
-        max_tokens: 1024,
-        temperature: 0.3,
+        ...CLAUDE_REQUEST,
+        max_tokens: 8000,
         system: STYLE_ANALYSIS_PROMPT,
         messages: [
           {
@@ -70,7 +67,7 @@ export async function analyzeStyle(
     }
 
     const data = await response.json();
-    const text = data.content?.[0]?.text || '';
+    const text = textFromMessage(data);
 
     // Extract JSON (Claude may wrap in ```json blocks)
     const jsonMatch = text.match(/\{[\s\S]*\}/);

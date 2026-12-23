@@ -5,6 +5,8 @@
  * Claude-generated research block if Tavily is unavailable or thin.
  */
 
+import { CLAUDE_REQUEST, claudeHeaders, textFromMessage } from './claude.ts';
+
 export interface ResearchFinding {
   topic: string;
   summary: string;
@@ -146,15 +148,10 @@ async function claudeFallbackResearch(
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': anthropicApiKey,
-        'anthropic-version': '2023-06-01',
-      },
+      headers: claudeHeaders(anthropicApiKey),
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
-        max_tokens: 1500,
-        temperature: 0.4,
+        ...CLAUDE_REQUEST,
+        max_tokens: 8000,
         system: `You are a nonprofit research assistant. Provide factual context to support a grant proposal. Return ONLY valid JSON.`,
         messages: [
           {
@@ -177,7 +174,7 @@ Return JSON:
 
     if (!res.ok) throw new Error(`Claude API ${res.status}`);
     const data = await res.json();
-    const text = data.content?.[0]?.text || '{}';
+    const text = textFromMessage(data) || '{}';
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     const parsed = JSON.parse(jsonMatch?.[0] || '{}');
 
