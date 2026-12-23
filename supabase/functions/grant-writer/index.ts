@@ -17,9 +17,10 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { isGrantWriterUploadPath, uploadText } from '../_shared/upload_text.ts';
 import { analyzeStyle, type StyleGuide } from './style-analysis.ts';
-import { performResearch, type ResearchData } from './research.ts';
+import { performResearch, type ResearchData } from '../_shared/research.ts';
 import { buildPrompt } from './prompt-builder.ts';
-import { CLAUDE_REQUEST, claudeHeaders, draftEventFromLine } from './claude.ts';
+import { CLAUDE_REQUEST, CUT_OFF_NOTICE, claudeHeaders, draftEventFromLine } from '../_shared/claude.ts';
+import { isProfileOrg, profileFacts } from '../_shared/draft_rules.ts';
 import { authFromRequest, adminClient } from "../_shared/auth.ts";
 import { ipRateLimit } from "../_shared/rate_limit.ts";
 
@@ -262,6 +263,7 @@ Deno.serve(async (req) => {
                 .select('content, title, outcome')
                 .eq('user_id', userId)
                 .eq('use_for_learning', true)
+                .neq('source_type', 'reference_doc')
                 .eq('outcome', 'awarded')
                 .order('created_at', { ascending: false })
                 .limit(remaining);
@@ -275,6 +277,7 @@ Deno.serve(async (req) => {
                   .select('content, title, outcome')
                   .eq('user_id', userId)
                   .eq('use_for_learning', true)
+                  .neq('source_type', 'reference_doc')
                   .neq('outcome', 'awarded')
                   .order('created_at', { ascending: false })
                   .limit(remaining - picked.length);
@@ -340,12 +343,21 @@ Deno.serve(async (req) => {
           // ── Phase 3: Build prompt and stream Claude response ────────────
           send(ssePhase('generating'));
 
+          // The profile adds to the form when the draft is for its organization
+          const { data: profile, error: profileError } = await supabase
+            .from('user_profiles')
+            .select('organization_name, org_type, fields_of_work, city, state, county')
+            .eq('id', userId)
+            .maybeSingle();
+          if (profileError) console.error('Profile lookup failed:', profileError.message);
+
           const { system, userMessage } = buildPrompt(
             funder,
             mission,
             orgDetails,
             styleGuide,
             research,
+            isProfileOrg(orgDetails.orgName, profile) ? profileFacts(profile) : new Map(),
           );
 
           const claudeResponse = await fetch(
@@ -376,6 +388,7 @@ Deno.serve(async (req) => {
           const decoder = new TextDecoder();
           let buffer = '';
           let hasText = false;
+          let ended = false;
 
           while (true) {
             const { done: readerDone, value } = await reader.read();
@@ -386,13 +399,17 @@ Deno.serve(async (req) => {
             buffer = lines.pop() || '';
 
             for (const line of lines) {
+              if (line.includes('"message_stop"')) ended = true;
               const event = draftEventFromLine(line, hasText);
               if (!event) continue;
+              if ('error' in event) ended = true;
               if ('text' in event) hasText = true;
               send(sseEvent(event));
             }
           }
 
+          // The connection to Claude closed partway
+          if (!ended) send(sseEvent(hasText ? { text: CUT_OFF_NOTICE } : { error: 'Generation failed' }));
           send(sseDone());
         } catch (err) {
           console.error('Stream error:', err);

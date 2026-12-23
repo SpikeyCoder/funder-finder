@@ -5,6 +5,8 @@
  * Claude-generated research block if Tavily is unavailable or thin.
  */
 
+import { block } from './prompt_block.ts';
+import { namesPlace } from './places.ts';
 import { CLAUDE_REQUEST, claudeHeaders, textFromMessage } from './claude.ts';
 
 export interface ResearchFinding {
@@ -85,6 +87,9 @@ function buildSearchQueries(
   return queries.slice(0, 4);
 }
 
+/** *text* by sentence. A point inside a number ("12.5%") or an abbreviation ("U.S. households") doesn't end one. */
+export const sentencesOf = (text: string) => text.split(/[.!?]+(?=\s+[^\sa-z]|\s*$)/);
+
 // ── Compile results into structured research data ───────────────────────────
 
 function compileResearch(
@@ -94,10 +99,12 @@ function compileResearch(
   const findings: ResearchFinding[] = [];
   const statistics: string[] = [];
   const trends: string[] = [];
-  let localContext = '';
+  const local: string[] = [];
 
   for (const { query, results } of allResults) {
     for (const r of results) {
+      // What the draft has to name when it uses anything from this page
+      const source = `(source: ${r.title}, ${r.url})`;
       // Add as finding
       findings.push({
         topic: query.slice(0, 60),
@@ -107,22 +114,22 @@ function compileResearch(
       });
 
       // Extract numeric facts (sentences with numbers/percentages)
-      const sentences = r.content.split(/[.!?]+/);
+      const sentences = sentencesOf(r.content);
       for (const s of sentences) {
         if (/\d+%|\$[\d,]+|\d+\s*(million|billion|thousand)/i.test(s) && s.trim().length > 20) {
-          statistics.push(s.trim());
+          statistics.push(`${s.trim()} ${source}`);
         }
       }
 
       // Geographic context
-      if (geoFocus && r.content.toLowerCase().includes(geoFocus.toLowerCase().split(',')[0])) {
-        localContext += r.content.slice(0, 200) + ' ';
+      if (geoFocus && namesPlace(r.content, geoFocus)) {
+        local.push(`${r.content.slice(0, 200).trim()} ${source}`);
       }
 
       // Trends (sentences with trend keywords)
       for (const s of sentences) {
         if (/trend|growing|increasing|rising|declining|emerging|shift/i.test(s) && s.trim().length > 20) {
-          trends.push(s.trim());
+          trends.push(`${s.trim()} ${source}`);
         }
       }
     }
@@ -131,13 +138,17 @@ function compileResearch(
   return {
     findings: findings.slice(0, 12),
     statistics: [...new Set(statistics)].slice(0, 10),
-    localContext: localContext.trim().slice(0, 500) || 'No location-specific data found.',
+    localContext: [...new Set(local)].slice(0, 3).join('\n') || 'No location-specific data found.',
     recentTrends: [...new Set(trends)].slice(0, 6),
     fallbackUsed: false,
   };
 }
 
 // ── Claude fallback research ────────────────────────────────────────────────
+
+/** The strings in a list the model wrote, which may not be the list it was asked for. */
+export const strings = (list: unknown): string[] =>
+  Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : [];
 
 async function claudeFallbackResearch(
   mission: string,
@@ -180,9 +191,9 @@ Return JSON:
 
     return {
       findings: [],
-      statistics: parsed.statistics || [],
-      localContext: parsed.localContext || '',
-      recentTrends: parsed.recentTrends || [],
+      statistics: strings(parsed.statistics),
+      localContext: typeof parsed.localContext === 'string' ? parsed.localContext : '',
+      recentTrends: strings(parsed.recentTrends),
       fallbackUsed: true,
     };
   } catch (err) {
@@ -227,4 +238,46 @@ export async function performResearch(
 
   // Fallback to Claude knowledge
   return claudeFallbackResearch(mission, geoFocus, targetPop, anthropicApiKey);
+}
+
+/** How to use the research: for the system prompt, since what the data block says is never followed. */
+export function researchRules(research: ResearchData | null): string {
+  if (!researchContext(research)) return '';
+  return research!.fallbackUsed
+    ? 'RESEARCH: the figures in RESEARCH_CONTEXT are recalled from general knowledge, not verified, and have no source. Use a figure only in approximate terms, never credit it to a source, and list it under "Before You Submit" as one to verify.'
+    : 'RESEARCH: use the facts and statistics in RESEARCH_CONTEXT to strengthen the narrative, each credited to the source given with it. Integrate them naturally throughout; do not dump all data in one section.';
+}
+
+/** The research as the drafts' prompts give it to the model, or '' when there is none. */
+export function researchContext(research: ResearchData | null): string {
+  if (!research || (research.findings.length === 0 && research.statistics.length === 0)) return '';
+  let researchBlock = '';
+  if (research.statistics.length > 0) {
+    researchBlock += 'Key Statistics:\n';
+    for (const stat of research.statistics) {
+      researchBlock += `- ${stat}\n`;
+    }
+    researchBlock += '\n';
+  }
+
+  if (research.localContext && research.localContext !== 'No location-specific data found.') {
+    researchBlock += `Local/Regional Context:\n${research.localContext}\n\n`;
+  }
+
+  if (research.recentTrends.length > 0) {
+    researchBlock += 'Recent Trends:\n';
+    for (const trend of research.recentTrends) {
+      researchBlock += `- ${trend}\n`;
+    }
+    researchBlock += '\n';
+  }
+
+  if (research.findings.length > 0) {
+    researchBlock += 'Supporting Sources:\n';
+    for (const f of research.findings.slice(0, 6)) {
+      researchBlock += `- ${f.source}: ${f.summary.slice(0, 150)}${f.url ? ` (${f.url})` : ''}\n`;
+    }
+  }
+
+  return block('RESEARCH_CONTEXT', researchBlock);
 }

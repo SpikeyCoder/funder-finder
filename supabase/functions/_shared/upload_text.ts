@@ -24,7 +24,7 @@ const MAX_CHARS = 50_000;
  * Whether *path* is one GrantWriter.tsx uploads to: `<uuid>/<uuid>.<ext>`.
  * <ext> is whatever followed the file name's last dot (the whole name if it
  * has none), so it may hold spaces, though not at its end; the excluded
- * characters are the ones ai-draft's REF_PATH_RE excludes.
+ * characters are the ones isReferenceDocPath excludes.
  */
 export function isGrantWriterUploadPath(path: string): boolean {
   // deno-lint-ignore no-control-regex

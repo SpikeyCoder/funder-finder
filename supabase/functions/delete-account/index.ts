@@ -26,6 +26,18 @@ function jsonResponse(req: Request, data: unknown, status = 200) {
   });
 }
 
+// Paths of the user's reference documents, at reference-docs/<user>/<grant>/<file>.
+// Deleting the user removes their rows, never their files.
+async function referenceDocPaths(supabase: any, userId: string): Promise<string[]> {
+  const list = async (folder: string): Promise<string[]> => {
+    const { data, error } = await supabase.storage.from("grant-uploads").list(folder, { limit: 1000 });
+    if (error) throw error;
+    return (data ?? []).map((entry: { name: string }) => `${folder}/${entry.name}`);
+  };
+  const folders = await list(`reference-docs/${userId}`);
+  return (await Promise.all(folders.map(list))).flat();
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS(req) });
 
@@ -47,10 +59,22 @@ Deno.serve(async (req: Request) => {
     const { userId } = await authFromRequest(req);
     const supabase = adminClient();
 
+    // Listed first, so a failure here leaves the account whole; removed last, so
+    // an account that couldn't be deleted keeps its files. Owning files doesn't
+    // block the deletion: this project's storage.objects has no foreign key to
+    // auth.users (checked 2026-12-23).
+    const files = await referenceDocPaths(supabase, userId);
+
     const { error } = await supabase.auth.admin.deleteUser(userId);
     if (error) {
       // Log full detail server-side; return a generic message to the client.
       return jsonResponse(req, { error: sanitiseError(error, "Failed to delete account") }, 500);
+    }
+
+    for (let i = 0; i < files.length; i += 100) {
+      const batch = files.slice(i, i + 100);
+      const { error: fileError } = await supabase.storage.from("grant-uploads").remove(batch);
+      if (fileError) console.error("[delete-account] files left behind:", batch.join(", "), fileError.message);
     }
 
     return jsonResponse(req, { ok: true });

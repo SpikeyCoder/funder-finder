@@ -104,11 +104,13 @@ export default function ApplicationsPage() {
   const handleDelete = async (id: string) => {
     try {
       const headers = await getEdgeFunctionHeaders();
-      await fetch(`${KB_URL}?id=${id}`, { method: 'DELETE', headers });
+      const res = await fetch(`${KB_URL}?id=${id}`, { method: 'DELETE', headers });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setEntries(prev => prev.filter(e => e.id !== id));
       if (selectedEntry?.id === id) setSelectedEntry(null);
     } catch (err) {
       console.error('Error deleting entry:', err);
+      alert('That entry could not be deleted. Please try again.');
     }
   };
 
