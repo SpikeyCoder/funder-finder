@@ -15,7 +15,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { extractText } from './text-extract.ts';
+import { isGrantWriterUploadPath, uploadText } from '../_shared/upload_text.ts';
 import { analyzeStyle, type StyleGuide } from './style-analysis.ts';
 import { performResearch, type ResearchData } from './research.ts';
 import { buildPrompt } from './prompt-builder.ts';
@@ -40,7 +40,7 @@ function corsHeaders(requestOrigin: string | null): Record<string, string> {
 async function downloadFile(
   supabase: ReturnType<typeof createClient>,
   path: string,
-): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+): Promise<Blob | null> {
   const { data, error } = await supabase.storage
     .from('grant-uploads')
     .download(path);
@@ -50,17 +50,7 @@ async function downloadFile(
     return null;
   }
 
-  const bytes = new Uint8Array(await data.arrayBuffer());
-
-  // Infer mime type from extension
-  const ext = path.split('.').pop()?.toLowerCase() || '';
-  const mimeMap: Record<string, string> = {
-    pdf: 'application/pdf',
-    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    txt: 'text/plain',
-  };
-
-  return { bytes, mimeType: mimeMap[ext] || 'text/plain' };
+  return data;
 }
 
 // ── SSE helpers ─────────────────────────────────────────────────────────────
@@ -136,27 +126,17 @@ Deno.serve(async (req) => {
     // `application_knowledge_base`. The authoritative owner is the auth uid
     // Supabase Storage records on the object row when the file is uploaded
     // through the authenticated browser client. We verify every requested
-    // path is owned by the caller via a service-role lookup against
-    // `storage.objects` before any download. Any path that is missing,
+    // path is owned by the caller via the `owned_grant_uploads` database
+    // function before any download. Any path that is missing,
     // malformed, or not owned by the caller fails the whole request with a
     // clear error — files are never silently dropped.
     const validatedFilePaths: string[] = [];
     if (requestedFilePaths.length > 0) {
-      // Shape must match the upload convention (`<folder>/<file>`, exactly
-      // two non-empty segments) with no traversal. Off-shape paths can never
-      // be owned, so they fall through to the rejection below.
-      const SHAPE_RE = /^[^/]+\/[^/]+$/;
-      const wellFormed = requestedFilePaths.filter(
-        (p) =>
-          p.length > 0 &&
-          p.length <= 512 &&
-          !p.includes('..') &&
-          !p.startsWith('/') &&
-          SHAPE_RE.test(p),
-      );
+      // A path the app doesn't upload to falls through to the rejection below.
+      const wellFormed = requestedFilePaths.filter(isGrantWriterUploadPath);
 
       // `userId` is the verified JWT `sub`; it must be a UUID before we
-      // build a PostgREST filter from it. Bail closed if that invariant
+      // pass it to the ownership lookup. Bail closed if that invariant
       // ever breaks rather than issuing a query with an unexpected value.
       if (
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
@@ -168,12 +148,10 @@ Deno.serve(async (req) => {
 
       let ownedNames = new Set<string>();
       if (wellFormed.length > 0) {
-        const { data: objs, error: objErr } = await supabase
-          .schema('storage')
-          .from('objects')
-          .select('name, owner, owner_id')
-          .eq('bucket_id', 'grant-uploads')
-          .in('name', wellFormed);
+        const { data: objs, error: objErr } = await supabase.rpc('owned_grant_uploads', {
+          p_user_id: userId,
+          p_names: wellFormed,
+        });
 
         if (objErr) {
           console.error(
@@ -196,13 +174,7 @@ Deno.serve(async (req) => {
         }
 
         ownedNames = new Set(
-          ((objs ?? []) as Array<{
-            name: string;
-            owner: string | null;
-            owner_id: string | null;
-          }>)
-            .filter((o) => o.owner === userId || o.owner_id === userId)
-            .map((o) => o.name),
+          ((objs ?? []) as Array<{ name: string }>).map((o) => o.name),
         );
       }
 
@@ -260,11 +232,12 @@ Deno.serve(async (req) => {
           send(ssePhase('analyzing'));
 
           // 1a. Transient session uploads (ownership verified above).
-          for (const path of validatedFilePaths.slice(0, 3)) {
+          const uploadsToRead = validatedFilePaths.slice(0, 3);
+          for (const path of uploadsToRead) {
             const file = await downloadFile(supabase, path);
             if (file) {
               try {
-                const text = await extractText(file.bytes, file.mimeType);
+                const text = await uploadText(file, path);
                 if (text.length > 100) {
                   grantTexts.push(text);
                   uploadedUsed++;
@@ -325,6 +298,7 @@ Deno.serve(async (req) => {
           send(sseEvent({
             learnedFrom: {
               uploads: uploadedUsed,
+              unreadUploads: uploadsToRead.length - uploadedUsed,
               pastApplications: learnedTotal,
               awarded: learnedAwarded,
             },
