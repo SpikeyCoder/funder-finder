@@ -238,6 +238,7 @@ export default function GrantWriter() {
   // resurfaced past applications from the knowledge base).
   const [learnedFrom, setLearnedFrom] = useState<{
     uploads: number;
+    unreadUploads: number;
     pastApplications: number;
     awarded: number;
   } | null>(null);
@@ -262,14 +263,6 @@ export default function GrantWriter() {
       // Uploads are stored under the signed-in user's account
       if (!user) {
         setUploadError('Sign in to upload past grants.');
-        return;
-      }
-      if (!ACCEPTED_TYPES.includes(file.type)) {
-        setUploadError(`Unsupported file type. Please use PDF, DOCX, or TXT.`);
-        return;
-      }
-      if (file.size > MAX_FILE_SIZE) {
-        setUploadError(`File too large (max 10 MB).`);
         return;
       }
       if (uploadedFiles.length >= MAX_FILES) {
@@ -313,11 +306,27 @@ export default function GrantWriter() {
     [uploadedFiles, user],
   );
 
+  const uploadFiles = (files: File[]) => {
+    if (!user) {
+      setUploadError('Sign in to upload past grants.');
+      return;
+    }
+    const problems: string[] = [];
+    const typed = files.filter((f) => ACCEPTED_TYPES.includes(f.type));
+    if (typed.length < files.length) problems.push('Unsupported file type. Please use PDF, DOCX, or TXT.');
+    const valid = typed.filter((f) => f.size <= MAX_FILE_SIZE);
+    if (valid.length < typed.length) problems.push('File too large (max 10 MB).');
+    const room = Math.max(0, MAX_FILES - uploadedFiles.length);
+    if (valid.length > room) problems.push(`Maximum ${MAX_FILES} files allowed. Extra files were not uploaded.`);
+
+    for (const f of valid.slice(0, room)) uploadFile(f);
+    // After the uploads start, since each one clears the message
+    if (problems.length > 0) setUploadError(problems.join(' '));
+  };
+
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (files) {
-      for (const f of Array.from(files)) uploadFile(f);
-    }
+    if (files) uploadFiles(Array.from(files));
     e.target.value = ''; // Reset input
   };
 
@@ -325,9 +334,7 @@ export default function GrantWriter() {
     e.preventDefault();
     setDragOver(false);
     const files = e.dataTransfer.files;
-    if (files) {
-      for (const f of Array.from(files)) uploadFile(f);
-    }
+    if (files) uploadFiles(Array.from(files));
   };
 
   const removeFile = async (path: string) => {
@@ -430,6 +437,7 @@ export default function GrantWriter() {
             if (parsed.learnedFrom) {
               setLearnedFrom({
                 uploads: parsed.learnedFrom.uploads || 0,
+                unreadUploads: parsed.learnedFrom.unreadUploads || 0,
                 pastApplications: parsed.learnedFrom.pastApplications || 0,
                 awarded: parsed.learnedFrom.awarded || 0,
               });
@@ -1069,6 +1077,15 @@ export default function GrantWriter() {
               </span>
             </div>
           </div>
+        )}
+
+        {/* ── Uploads the draft could not learn from ── */}
+        {learnedFrom && learnedFrom.unreadUploads > 0 && (isProcessing || output) && (
+          <p role="status" className="mt-4 text-sm text-yellow-400">
+            {learnedFrom.unreadUploads === 1
+              ? "We couldn't read enough text in one of your uploaded files, so this draft doesn't use its style."
+              : `We couldn't read enough text in ${learnedFrom.unreadUploads} of your uploaded files, so this draft doesn't use their style.`}
+          </p>
         )}
 
         {/* ── Streaming indicator (while text is flowing) ── */}
