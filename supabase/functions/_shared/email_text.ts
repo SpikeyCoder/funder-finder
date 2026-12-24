@@ -35,3 +35,10 @@ export function isEmailAddress(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 254 &&
     /^[^\s@,;:<>()"\\[\]]+@[^\s@,;:<>()"\\[\]]+\.[^\s@,;:<>()"\\[\].]{2,}$/.test(value);
 }
+
+/** An email's HTML with a link to turn these emails off, unless it has one. */
+export function withPreferencesLink(html: string): string {
+  if (html.includes(`${SITE}settings`)) return html;
+  return `${html}
+        <p style="color:#6b7280;font-size:12px;">You're getting this because reminder emails are on. <a href="${SITE}settings" style="color:#2563eb;">Manage email preferences</a>.</p>`;
+}

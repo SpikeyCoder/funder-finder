@@ -19,7 +19,7 @@ last-reviewed: 2026-05-21
 | OpenAI | GPT-4 API (AI draft fallback) | User prompts, grant context | SOC 2 Type II | US | Yes |
 | Tavily | Web search API (grant research) | Search queries from user mission | N/A (startup) | US | ToS only |
 | Trello (Atlassian) | Bug tracking | Bug reports, screenshots | SOC 2 Type II, ISO 27001 | US | Yes |
-| Mailgun | Transactional email alerts | Email addresses (admin only) | SOC 2 Type II | US | Yes |
+| Mailgun | Site alerts to the admin; reminder and alert emails to users | Email addresses, grant and task names, deadlines | SOC 2 Type II | US | Yes |
 
 ## Assessment Criteria
 

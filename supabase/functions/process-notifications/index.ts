@@ -1,7 +1,7 @@
 import { sanitiseError } from '../_shared/errors.ts';
 // Phase 3C: Process notification queue
-// Called by pg_cron or manually to send pending email notifications
-// Also handles deadline reminder scheduling
+// Called every hour by pg_cron (invoke_process_notifications) to queue
+// reminders and new-match alerts and email what is queued
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
@@ -12,7 +12,7 @@ const MAILGUN_DOMAIN = Deno.env.get('MAILGUN_DOMAIN') || 'mg.fundermatch.org';
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
-import { escapeHtml, htmlPayload, subjectLine } from "../_shared/email_text.ts";
+import { escapeHtml, htmlPayload, subjectLine, withPreferencesLink } from "../_shared/email_text.ts";
 
 const CORS_HEADERS_OPTS = { methods: "POST, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -29,9 +29,8 @@ function jsonResponse(req: Request, data: unknown, status = 200) {
 // FM-2026-06-17-04: defense-in-depth cron-only auth gate. This endpoint is
 // designed to be invoked by pg_cron / the Supabase scheduler -- it uses
 // the service-role key internally and has no per-user authorization.
-// The Supabase gateway already requires a valid project apikey, but
-// that key is also embedded in the public SPA bundle, so the caller must
-// also present CRON_SECRET (`X-Cron-Secret: <value>` or
+// It is deployed with --no-verify-jwt, so the caller must present
+// CRON_SECRET (`X-Cron-Secret: <value>` or
 // `Authorization: Bearer cron:<value>`). The shared check fails closed:
 // with CRON_SECRET unset, every call is refused (it used to be allowed).
 
@@ -327,37 +326,61 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
 }
 
 async function processQueue(supabase: any): Promise<number> {
-  // Get pending notifications
-  const { data: pending } = await supabase
+  const now = new Date();
+  const { data: pending, error } = await supabase
     .from('notification_queue')
     .select('*')
     .is('sent_at', null)
-    .lte('scheduled_for', new Date().toISOString())
+    .lte('scheduled_for', now.toISOString())
+    .gte('scheduled_for', new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString())
     .lt('retry_count', 3)
     .order('scheduled_for')
     .limit(100);
+  if (error) throw error;
+  if (pending.length === 0) return 0;
 
-  if (!pending || pending.length === 0) return 0;
+  // Someone may have turned emails off since theirs was queued
+  const userIds = [...new Set(pending.map((n: any) => n.user_id).filter(Boolean))];
+  const { data: off, error: offError } = await supabase
+    .from('notification_preferences')
+    .select('user_id')
+    .in('user_id', userIds)
+    .eq('email_enabled', false);
+  if (offError) throw offError;
+  const emailsOff = new Set(off.map((p: any) => p.user_id));
 
   let processed = 0;
+  const startOfToday = new Date(now.toISOString().slice(0, 10));
 
   for (const notification of pending) {
+    if (emailsOff.has(notification.user_id)) continue;
+    // A reminder says how many days are left, so one queued on an earlier day (UTC) is out of date
+    const isReminder = ['deadline_reminder', 'task_reminder'].includes(notification.type);
+    if (isReminder && new Date(notification.scheduled_for) < startOfToday) continue;
+    // Claimed before it is sent, so no other run and no failed update sends it twice
+    const { data: claimed, error: claimError } = await supabase
+      .from('notification_queue')
+      .update({ sent_at: new Date().toISOString() })
+      .eq('id', notification.id)
+      .is('sent_at', null)
+      .select('id');
+    if (claimError) throw claimError;
+    if (claimed.length === 0) continue;
+
     try {
       await sendEmail(notification);
-      await supabase
-        .from('notification_queue')
-        .update({ sent_at: new Date().toISOString() })
-        .eq('id', notification.id);
       processed++;
     } catch (err: any) {
       console.error(`Failed to send notification ${notification.id}:`, err.message);
-      await supabase
+      const { error: retryError } = await supabase
         .from('notification_queue')
         .update({
+          sent_at: null,
           error: err.message,
           retry_count: notification.retry_count + 1,
         })
         .eq('id', notification.id);
+      if (retryError) console.error(`Could not queue notification ${notification.id} again:`, retryError.message);
     }
   }
 
@@ -366,9 +389,7 @@ async function processQueue(supabase: any): Promise<number> {
 
 async function sendEmail(notification: any): Promise<void> {
   if (!MAILGUN_API_KEY) {
-    // Log instead of sending if no API key configured
-    console.log(`[EMAIL] To: ${notification.email}, Type: ${notification.type}, Payload:`, notification.payload);
-    return;
+    throw new Error('MAILGUN_API_KEY is not set');
   }
 
   const { type, email, payload } = notification;
@@ -570,7 +591,7 @@ async function sendEmail(notification: any): Promise<void> {
   formData.append('from', 'FunderMatch <notifications@' + MAILGUN_DOMAIN + '>');
   formData.append('to', email);
   formData.append('subject', subjectLine(subject));
-  formData.append('html', htmlContent);
+  formData.append('html', withPreferencesLink(htmlContent));
 
   const response = await fetch(
     `https://api.mailgun.net/v3/${MAILGUN_DOMAIN}/messages`,

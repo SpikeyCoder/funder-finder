@@ -100,6 +100,7 @@ export default function PrivacyPolicy() {
               <li>Supabase — database, authentication, and storage</li>
               <li>Vercel — hosting and content delivery</li>
               <li>OpenAI / Anthropic — AI-powered funder matching and grant writing</li>
+              <li>Mailgun — reminder and alert emails, which you can turn off in Settings</li>
               <li>
                 Tavily — web searches for facts to use in your drafts, made from your mission or
                 your project&rsquo;s description or name, the grant&rsquo;s title, your
