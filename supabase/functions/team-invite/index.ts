@@ -9,6 +9,7 @@
 import { adminClient, authFromRequest, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { escapeHtml, isEmailAddress, subjectLine } from "../_shared/email_text.ts";
+import { actorEmail, notify } from "../_shared/notify.ts";
 
 const MAILGUN_API_KEY = Deno.env.get('MAILGUN_API_KEY') || '';
 const MAILGUN_DOMAIN = Deno.env.get('MAILGUN_DOMAIN') || 'mg.fundermatch.org';
@@ -197,6 +198,26 @@ async function preview(req: Request, supabase: Db, userId: string, token: string
   return json(req, { inviter_email: await emailOf(supabase, data.invited_by), role: data.role });
 }
 
+/** Tell the owner and admins that someone joined. They have already, so nothing here may fail the request. */
+async function notifyJoined(supabase: Db, userId: string): Promise<void> {
+  try {
+    const team = await teamOf(supabase, userId);
+    const { data: admins, error } = await supabase
+      .from('org_members').select('user_id').eq('team_owner', team.owner).eq('role', 'admin').eq('status', 'active').neq('user_id', userId);
+    if (error) throw error;
+    await notify(
+      supabase,
+      [team.owner, ...admins.map((a: { user_id: string }) => a.user_id)],
+      'team_member_joined',
+      'team_member_joined',
+      { member_id: userId },
+      { member: await actorEmail(supabase, userId), role: ROLES[team.role], link: 'https://fundermatch.org/settings/team' },
+    );
+  } catch (err) {
+    console.error('team-invite: could not tell the team someone joined:', err);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return json(req, 'ok');
 
@@ -232,7 +253,10 @@ Deno.serve(async (req: Request) => {
       if (body.action === 'accept') {
         const { data, error } = await supabase.rpc('accept_team_invitation', { _token: token, _uid: userId });
         if (error) throw error;
-        if (data === 'joined') return json(req, { success: true });
+        if (data === 'joined') {
+          await notifyJoined(supabase, userId);
+          return json(req, { success: true });
+        }
         return json(req, { error: NOT_JOINED[data][0] }, NOT_JOINED[data][1]);
       }
       if (body.action === 'leave') {

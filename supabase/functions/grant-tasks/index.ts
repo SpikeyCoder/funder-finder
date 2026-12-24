@@ -5,6 +5,7 @@
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { isEmailAddress } from "../_shared/email_text.ts";
+import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
@@ -38,6 +39,18 @@ async function assigneeId(supabase: any, projectId: string, email: unknown): Pro
   const { data, error } = await supabase.rpc('project_member_by_email', { _project: projectId, _email: email });
   if (error) throw error;
   return data;
+}
+
+// Tell whoever a task was just given to, unless they gave it to themselves
+async function notifyAssignee(supabase: any, task: any, previous: string | null, userId: string): Promise<void> {
+  const assignee = task.assignee_user_id;
+  if (!assignee || assignee === previous || assignee === userId) return;
+  await notify(supabase, [assignee], 'task_assigned', 'task_assignment', { task_id: task.id }, {
+    task_title: task.title,
+    due_date: task.due_date,
+    by: await actorEmail(supabase, userId),
+    link: 'https://fundermatch.org/tasks',
+  });
 }
 
 Deno.serve(async (req: Request) => {
@@ -103,6 +116,7 @@ Deno.serve(async (req: Request) => {
         status: 'todo',
       }).select().single();
       if (error) return errorResponse(req, error.message, 500);
+      await notifyAssignee(supabase, task, null, userId);
       return jsonResponse(req, task, 201);
     }
 
@@ -138,6 +152,7 @@ Deno.serve(async (req: Request) => {
         .single();
       if (error) return errorResponse(req, error.message, 500);
       if (!task) return errorResponse(req, 'Task not found', 404);
+      await notifyAssignee(supabase, task, existing.assignee_user_id, userId);
       return jsonResponse(req, task);
     }
 

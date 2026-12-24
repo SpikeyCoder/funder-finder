@@ -12,6 +12,8 @@ const MAILGUN_DOMAIN = Deno.env.get('MAILGUN_DOMAIN') || 'mg.fundermatch.org';
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
+import { activityEmail } from "../_shared/activity_email.ts";
+import { currentPayload } from "../_shared/notify.ts";
 import { escapeHtml, htmlPayload, subjectLine, withPreferencesLink } from "../_shared/email_text.ts";
 
 const CORS_HEADERS_OPTS = { methods: "POST, OPTIONS" } as const;
@@ -355,8 +357,16 @@ async function processQueue(supabase: any): Promise<number> {
   for (const notification of pending) {
     if (emailsOff.has(notification.user_id)) continue;
     // A reminder says how many days are left, so one queued on an earlier day (UTC) is out of date
-    const isReminder = ['deadline_reminder', 'task_reminder'].includes(notification.type);
+    const isReminder = ['deadline_reminder', 'task_reminder', 'report_reminder'].includes(notification.type);
     if (isReminder && new Date(notification.scheduled_for) < startOfToday) continue;
+    let payload;
+    try {
+      payload = await currentPayload(supabase, notification);
+    } catch (err) {
+      console.error(`Could not check notification ${notification.id}:`, err);
+      continue;
+    }
+    if (!payload) continue;
     // Claimed before it is sent, so no other run and no failed update sends it twice
     const { data: claimed, error: claimError } = await supabase
       .from('notification_queue')
@@ -368,7 +378,7 @@ async function processQueue(supabase: any): Promise<number> {
     if (claimed.length === 0) continue;
 
     try {
-      await sendEmail(notification);
+      await sendEmail({ ...notification, payload });
       processed++;
     } catch (err: any) {
       console.error(`Failed to send notification ${notification.id}:`, err.message);
@@ -424,6 +434,7 @@ async function sendEmail(notification: any): Promise<void> {
       htmlContent = `
         <h2>New Task Assigned</h2>
         <p><strong>${safe.task_title}</strong></p>
+        ${safe.by ? `<p>Assigned by ${safe.by}</p>` : ''}
         ${safe.grant_name ? `<p>Grant: ${safe.grant_name}</p>` : ''}
         ${safe.due_date ? `<p>Due: ${safe.due_date}</p>` : ''}
         <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
@@ -581,9 +592,11 @@ async function sendEmail(notification: any): Promise<void> {
       break;
     }
 
-    default:
-      subject = `[FunderMatch] Notification`;
-      htmlContent = `<p>You have a new notification. <a href="https://fundermatch.org/dashboard">View Dashboard</a></p>`;
+    default: {
+      const activity = activityEmail(type, payload);
+      subject = activity?.subject ?? `[FunderMatch] Notification`;
+      htmlContent = activity?.html ?? `<p>You have a new notification. <a href="https://fundermatch.org/dashboard">View Dashboard</a></p>`;
+    }
   }
 
   // Mailgun API — multipart form data

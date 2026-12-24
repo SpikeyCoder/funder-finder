@@ -5,6 +5,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
@@ -412,6 +413,9 @@ Deno.serve(async (req: Request) => {
           .single();
         if (status) updates.status_id = (status as { id: string }).id;
       }
+      // The owner hears about a teammate's change
+      const { data: before } = access.ownerId === userId ? { data: null } : await supabase
+        .from('tracked_grants').select('status_id, deadline').eq('id', grantId).maybeSingle();
       const { data: grant, error } = await supabase
         .from('tracked_grants')
         .update(updates)
@@ -421,6 +425,21 @@ Deno.serve(async (req: Request) => {
         .single();
       if (error) return errorResponse(req, error.message, 500, { stage, details: error });
       if (!grant) return errorResponse(req, 'Grant not found', 404);
+      if (before) {
+        const changes = [
+          { setting: 'status_changed', field: 'status', changed: grant.status_id !== before.status_id, value: grant.pipeline_statuses?.name },
+          { setting: 'deadline_changed', field: 'deadline', changed: grant.deadline !== before.deadline, value: grant.deadline },
+        ] as const;
+        for (const { setting, field, changed, value } of changes) {
+          if (!changed) continue;
+          await notify(supabase, [access.ownerId], setting, 'grant_changed', { grant_id: grantId, field }, {
+            value,
+            grant_name: grant.grant_title || grant.funder_name,
+            by: await actorEmail(supabase, userId),
+            link: `https://fundermatch.org/projects/${access.projectId}/tracker`,
+          });
+        }
+      }
       return jsonResponse(req, grant);
     }
 

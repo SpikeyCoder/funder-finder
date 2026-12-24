@@ -770,7 +770,7 @@ function UserSettingsContent() {
                     <div className="flex items-center justify-between">
                       <div>
                         <h2 className="text-lg font-semibold text-white">Email notifications</h2>
-                        <p className="text-sm text-gray-400 mt-1">Receive email reminders for deadlines and tasks</p>
+                        <p className="text-sm text-gray-400 mt-1">Receive the emails chosen below</p>
                       </div>
                       <button
                         onClick={() => setEmailEnabled(!emailEnabled)}
@@ -818,7 +818,7 @@ function UserSettingsContent() {
                     <div className="flex items-center justify-between mb-4">
                       <div>
                         <h2 className="text-lg font-semibold text-white">Weekly digest</h2>
-                        <p className="text-sm text-gray-400 mt-1">Summary of upcoming deadlines, tasks, and new matches</p>
+                        <p className="text-sm text-gray-400 mt-1">Deadlines and tasks due in the next two weeks. Not sent when there are none.</p>
                       </div>
                       <button
                         onClick={() => setWeeklyDigest(!weeklyDigest)}
@@ -858,14 +858,14 @@ function UserSettingsContent() {
                   {/* Team Notifications */}
                   <div className={`bg-[#161b22] border border-[#30363d] rounded-lg p-6 ${!emailEnabled ? 'opacity-50 pointer-events-none' : ''}`}>
                     <h2 className="text-lg font-semibold text-white mb-1">Team notifications</h2>
-                    <p className="text-sm text-gray-400 mb-4">Stay informed about team activity and collaboration events</p>
+                    <p className="text-sm text-gray-400 mb-4">Changes teammates make, and post-award requirements coming due</p>
                     <div className="space-y-3">
                       {([
                         { id: 'task_assigned', label: 'Task assigned to me', desc: 'When someone assigns a task to you' },
-                        { id: 'status_changed', label: 'Grant status changed', desc: 'When a tracked grant changes pipeline status' },
-                        { id: 'compliance_deadline', label: 'Compliance deadline approaching', desc: 'Reminders for upcoming compliance requirements' },
-                        { id: 'team_member_joined', label: 'Team member joined', desc: 'When a new member accepts an invitation' },
-                        { id: 'deadline_changed', label: 'Funder deadline changed', desc: 'When a tracked funder changes a grant deadline' },
+                        { id: 'status_changed', label: 'Grant status changed', desc: 'When a teammate changes the status of one of your grants' },
+                        { id: 'compliance_deadline', label: 'Post-award requirement due', desc: 'On the same days before as your deadline reminders' },
+                        { id: 'team_member_joined', label: 'Team member joined', desc: 'When someone accepts an invitation to a team you own or manage' },
+                        { id: 'deadline_changed', label: 'Grant deadline changed', desc: 'When a teammate changes the deadline of one of your grants' },
                       ] as { id: keyof TeamNotificationPreferences; label: string; desc: string }[]).map(item => (
                         <label key={item.id} className="flex items-start gap-3 cursor-pointer py-1">
                           <input type="checkbox"
