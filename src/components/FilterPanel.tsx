@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Filter, X, ChevronDown, ChevronUp, Search } from 'lucide-react';
+import { NTEE_CATEGORIES } from '../lib/nteeCategories';
 
 export interface FilterState {
   states: string[];
@@ -34,35 +35,6 @@ const US_STATES = [
   'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
   'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
   'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY', 'DC'
-];
-
-const NTEE_CATEGORIES = [
-  { code: 'A', label: 'Arts, Culture & Humanities' },
-  { code: 'B', label: 'Education' },
-  { code: 'C', label: 'Environment & Animals' },
-  { code: 'D', label: 'Animal Related' },
-  { code: 'E', label: 'Health General' },
-  { code: 'F', label: 'Mental Health, Crisis Intervention' },
-  { code: 'G', label: 'Disease, Disorders, Medical Disciplines' },
-  { code: 'H', label: 'Medical Research' },
-  { code: 'I', label: 'Crime & Law Enforcement' },
-  { code: 'J', label: 'Employment' },
-  { code: 'K', label: 'Food, Agriculture & Nutrition' },
-  { code: 'L', label: 'Housing & Shelter' },
-  { code: 'M', label: 'Public Safety, Disaster Preparedness' },
-  { code: 'N', label: 'Recreation & Sports' },
-  { code: 'O', label: 'Youth Development' },
-  { code: 'P', label: 'Human Services' },
-  { code: 'Q', label: 'International, Foreign Affairs' },
-  { code: 'R', label: 'Civil Rights, Social Action' },
-  { code: 'S', label: 'Community Improvement & Development' },
-  { code: 'T', label: 'Philanthropy & Voluntarism' },
-  { code: 'U', label: 'Science & Technology' },
-  { code: 'V', label: 'Social Sciences' },
-  { code: 'W', label: 'Public, Societal Benefit' },
-  { code: 'X', label: 'Religion Related' },
-  { code: 'Y', label: 'Mutual Benefit' },
-  { code: 'Z', label: 'Unknown' },
 ];
 
 // Continents and commonly-funded countries/regions for international filtering.

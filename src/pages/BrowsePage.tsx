@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { ExternalLink, ArrowUpDown } from 'lucide-react';
 import NavBar from '../components/NavBar';
@@ -106,21 +106,14 @@ const BrowsePage: React.FC = () => {
     document.title = 'Browse Grants | FunderMatch';
   }, []);
 
-  // Debounced filter application
-  const debouncedFetch = useMemo(() => {
-    let timeoutId: NodeJS.Timeout;
+  // Only a signed-in visitor has projects to compare with
+  const givesToPeers = filters.gives_to_peers && !!user;
 
-    return (newFilters: FilterState, page: number) => {
-      clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => {
-        fetchFunders(newFilters, page);
-      }, 300);
-    };
-  }, []);
-
+  // Debounced, so typing a keyword is one search
   useEffect(() => {
-    debouncedFetch(filters, currentPage);
-  }, [filters, currentPage, sortField, sortOrder, debouncedFetch]);
+    const timeoutId = setTimeout(() => fetchFunders(filters, currentPage), 300);
+    return () => clearTimeout(timeoutId);
+  }, [filters, currentPage, sortField, sortOrder, givesToPeers]);
 
   useEffect(() => {
     return () => {
@@ -217,7 +210,7 @@ const BrowsePage: React.FC = () => {
           funder_types: normalizeFunderTypes(newFilters.funder_types),
           grant_size_min: newFilters.grant_size_min,
           grant_size_max: newFilters.grant_size_max,
-          gives_to_peers: newFilters.gives_to_peers,
+          gives_to_peers: givesToPeers,
           locations_served: newFilters.locations_served || [],
           counties: newFilters.counties || [],
         },
@@ -227,7 +220,7 @@ const BrowsePage: React.FC = () => {
         per_page: RESULTS_PER_PAGE,
       };
 
-      const edgeHeaders = await getEdgeFunctionHeaders('application/json', { useAnonOnly: true });
+      const edgeHeaders = await getEdgeFunctionHeaders();
       const response = await fetch(EDGE_FUNCTION_URL, {
         method: 'POST',
         headers: {

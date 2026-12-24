@@ -6,6 +6,7 @@ import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 import { safeSession } from '../lib/safeStorage';
+import { NTEE_CATEGORIES, fieldOfWorkLabel, projectMission } from '../lib/nteeCategories';
 
 const MATCH_FUNDERS_URL = `${SUPABASE_URL}/functions/v1/match-funders`;
 
@@ -29,35 +30,6 @@ const STATES = [
   'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
   'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT',
   'VA', 'WA', 'WV', 'WI', 'WY'
-];
-
-const NTEE_CATEGORIES = [
-  { code: 'A', label: 'Arts, Culture & Humanities' },
-  { code: 'B', label: 'Education & Research' },
-  { code: 'C', label: 'Environment & Animals' },
-  { code: 'D', label: 'Health' },
-  { code: 'E', label: 'Mental Health & Substance Abuse' },
-  { code: 'F', label: 'Crime & Legal Services' },
-  { code: 'G', label: 'Employment' },
-  { code: 'H', label: 'Food, Agriculture & Nutrition' },
-  { code: 'I', label: 'Housing & Shelter' },
-  { code: 'J', label: 'Public Safety' },
-  { code: 'K', label: 'Recreation & Sports' },
-  { code: 'L', label: 'Youth Development' },
-  { code: 'M', label: 'Philanthropy & Civil Society' },
-  { code: 'N', label: 'Religion' },
-  { code: 'O', label: 'Mutual & Membership Benefit' },
-  { code: 'P', label: 'Government & Public Administration' },
-  { code: 'Q', label: 'International, Foreign Affairs' },
-  { code: 'R', label: 'Public Utilities & Public Services' },
-  { code: 'S', label: 'Transportation' },
-  { code: 'T', label: 'Grantmaking & Giving Services' },
-  { code: 'U', label: 'Science & Technology' },
-  { code: 'V', label: 'Social Sciences' },
-  { code: 'W', label: 'Public & Societal Benefit' },
-  { code: 'X', label: 'Religion - Unspecified' },
-  { code: 'Y', label: 'Unknown' },
-  { code: 'Z', label: 'Unclassified' }
 ];
 
 const FUNDING_TYPES = [
@@ -252,15 +224,13 @@ export default function NewProjectPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({
-            mission: form.description || form.name,
+            mission: projectMission({
+              name: form.name,
+              description: form.description,
+              fields: form.search_criteria.fields_of_work,
+              keywords: form.search_criteria.keywords,
+            }),
             locationServed: form.search_criteria.locations.join(', ') || undefined,
-            keywords: form.search_criteria.keywords.length > 0
-              ? form.search_criteria.keywords
-              : form.search_criteria.fields_of_work.length > 0
-                ? form.search_criteria.fields_of_work.map(
-                    code => NTEE_CATEGORIES.find(c => c.code === code)?.label || code
-                  )
-                : undefined,
             budgetBand: form.search_criteria.min_grant_size
               ? `${form.search_criteria.min_grant_size}-${form.search_criteria.max_grant_size || ''}`
               : undefined,
@@ -573,9 +543,7 @@ export default function NewProjectPage() {
                       <p className="text-xs text-gray-400 uppercase">Fields of Work</p>
                       <p className="text-sm text-gray-300 mt-1">
                         {form.search_criteria.fields_of_work
-                          .map(code =>
-                            NTEE_CATEGORIES.find(c => c.code === code)?.label || code
-                          )
+                          .map(fieldOfWorkLabel)
                           .join(', ')}
                       </p>
                     </div>
