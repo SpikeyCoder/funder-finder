@@ -15,7 +15,7 @@
  */
 export function sanitiseError(err: unknown, fallback = "Internal server error"): string {
   try {
-    const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    const detail = err instanceof Error ? `${err.name}: ${err.message}` : (err as { message?: string } | null)?.message ?? String(err);
     console.error(`[sanitised_error] ${detail}`);
   } catch {
     // never let logging take down the response path

@@ -1,10 +1,11 @@
 import { sanitiseError } from '../_shared/errors.ts';
-// Phase 5A: Generate PDF report from portfolio data
+// Phase 5A: Exports the grants a report covers, as CSV or JSON
 // Auth: local JWT decode via authFromRequest + adminClient (service-role for
 // user-filtered queries). Replaces the createUserScopedClient flow that was
 // unreliable in the Edge runtime.
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { filterGrants, GRANT_COLUMNS, parseFilters, type ReportGrant, toCsv } from "../_shared/report.ts";
 
 const CORS_OPTS = { methods: "POST, OPTIONS" } as const;
 function CORS(req: Request | null = null): Record<string, string> {
@@ -23,22 +24,25 @@ Deno.serve(async (req: Request) => {
     const { userId } = await authFromRequest(req);
     const supabase = adminClient();
 
-    const { format = 'csv' } = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => ({}));
+    const { format = 'csv' } = body;
+    const filters = parseFilters((name) => body[name]);
+    if (!filters) {
+      return new Response(JSON.stringify({ error: 'Unknown period' }), {
+        status: 400, headers: { ...CORS(req), 'Content-Type': 'application/json' },
+      });
+    }
 
-    // Fetch all grants for export
-    const { data: grants } = await supabase
+    const { data, error } = await supabase
       .from('tracked_grants')
-      .select('*, pipeline_statuses(name), projects(name)')
+      .select(GRANT_COLUMNS)
       .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+      .order('added_at', { ascending: false });
+    if (error) throw error;
+    const grants = filterGrants(data as unknown as ReportGrant[], filters);
 
     if (format === 'csv') {
-      const header = 'Project,Funder,Grant Title,Status,Amount,Deadline,Source,Created\n';
-      const rows = (grants || []).map(g =>
-        `"${(g as any).projects?.name || ''}","${g.funder_name}","${g.grant_title || ''}","${(g as any).pipeline_statuses?.name || ''}",${g.awarded_amount || ''},${g.deadline || ''},"${g.source || ''}","${g.created_at?.split('T')[0] || ''}"`
-      ).join('\n');
-
-      return new Response(header + rows, {
+      return new Response(toCsv(grants), {
         headers: {
           ...CORS(req),
           'Content-Type': 'text/csv',
@@ -48,7 +52,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // Return JSON summary for other formats
-    return new Response(JSON.stringify({ grants: grants?.length || 0, format: 'json', data: grants }), {
+    return new Response(JSON.stringify({ grants: grants.length, format: 'json', data: grants }), {
       headers: { ...CORS(req), 'Content-Type': 'application/json' },
     });
   } catch (err: any) {
