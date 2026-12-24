@@ -3,7 +3,7 @@
  * ProPublica Nonprofit Explorer → Supabase ingestion script
  *
  * Fetches foundations (NTEE category T = Philanthropy/Grantmaking) from
- * ProPublica's free API and upserts them into the Supabase `funders` table.
+ * ProPublica's free API and adds the ones the Supabase `funders` table lacks.
  *
  * Usage:
  *   SUPABASE_URL=https://tgtotjvdubhjxzybmdex.supabase.co \
@@ -15,7 +15,8 @@
  *   (Project Settings → API → service_role secret)
  *
  * Run time: ~5-10 minutes for full T-category (thousands of orgs).
- * Re-running is safe — it upserts by EIN.
+ * Re-running is safe: a funder already there keeps what it has, since a search
+ * result knows less than later imports do.
  */
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://tgtotjvdubhjxzybmdex.supabase.co';
@@ -173,7 +174,8 @@ async function fetchAllForQuery(query, debug = false) {
 function transformOrg(org) {
   const grantRange = formatGrantRange(org.total_giving || org.totrevenue);
   const focusAreas = extractFocusAreas(org.name, org.city);
-  const ein = String(org.ein || '').replace(/\D/g, ''); // strip non-digits
+  // ProPublica sends EINs as numbers, without a leading zero; ids have all nine digits
+  const ein = org.ein ? String(org.ein).replace(/\D/g, '').padStart(9, '0') : '';
 
   return {
     id:              ein || `pp-${org.id}`,
@@ -207,7 +209,7 @@ async function upsertBatch(rows, attempt = 1) {
         'Content-Type':  'application/json',
         'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
         'apikey':        SUPABASE_SERVICE_ROLE_KEY,
-        'Prefer':        'resolution=merge-duplicates',
+        'Prefer':        'resolution=ignore-duplicates',
       },
       body: JSON.stringify(rows),
     });

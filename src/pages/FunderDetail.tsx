@@ -44,10 +44,13 @@ function normalizeOrgName(name: string | null | undefined): string {
 }
 
 export default function FunderDetail() {
-  const { id } = useParams<{ id: string }>();
+  // Links made before funders had one entry each may miss the EIN's leading zero
+  const id = useParams<{ id: string }>().id?.replace(/^\d{1,8}$/, (ein) => ein.padStart(9, '0'));
   const navigate = useNavigate();
   const location = useLocation();
-  const { funder: funderFromState, mission = '', keywords = [] } = location.state || {};
+  const { funder: stateFunder, mission = '', keywords = [] } = location.state || {};
+  // Results saved in the browser can hold the shorter id too: load that funder afresh
+  const funderFromState = stateFunder?.id === id ? stateFunder : undefined;
   const { user, saveFunderToDB, unsaveFunderFromDB, fetchSavedIds } = useAuth();
 
   // Use funder passed in navigation state; fall back to API fetch by EIN
