@@ -59,6 +59,7 @@ their own DSAR endpoint.
 | `tracked_grants` | App | `user_id` | Grants the user has bookmarked. |
 | `pipeline_statuses` | App | `user_id` | User-defined pipeline stages. |
 | `grant_drafts` | App | `user_id` | AI-generated grant drafts. |
+| `tracked_grant_drafts` | App | `user_id` | The AI draft kept with each tracked grant. |
 | `grant_tasks` | App | `user_id` | User-created tasks against tracked grants. |
 | `portfolio_items` | App | `user_id` | User's portfolio entries. |
 | `access_log` | Telemetry | `user_id` (nullable) | 12-month retention; purged daily by `purge_expired_access_log()`. |
@@ -109,6 +110,7 @@ SELECT jsonb_build_object(
   'tracked_grants',    (SELECT jsonb_agg(t) FROM tracked_grants t WHERE t.user_id = $USER_ID),
   'pipeline_statuses', (SELECT jsonb_agg(s) FROM pipeline_statuses s WHERE s.user_id = $USER_ID),
   'grant_drafts',      (SELECT jsonb_agg(g) FROM grant_drafts g WHERE g.user_id = $USER_ID),
+  'tracked_grant_drafts', (SELECT jsonb_agg(d) FROM tracked_grant_drafts d WHERE d.user_id = $USER_ID),
   'grant_tasks',       (SELECT jsonb_agg(t) FROM grant_tasks t WHERE t.user_id = $USER_ID),
   'portfolio_items',   (SELECT jsonb_agg(p) FROM portfolio_items p WHERE p.user_id = $USER_ID),
   'access_log_last90d',(SELECT jsonb_agg(a) FROM access_log a WHERE a.user_id = $USER_ID
@@ -140,6 +142,7 @@ in the DSAR log entry. Confirm to the requester in writing.
 BEGIN;
   DELETE FROM grant_tasks         WHERE user_id = $USER_ID;
   DELETE FROM grant_drafts        WHERE user_id = $USER_ID;
+  DELETE FROM tracked_grant_drafts WHERE user_id = $USER_ID;
   DELETE FROM tracked_grants      WHERE user_id = $USER_ID;
   DELETE FROM pipeline_statuses   WHERE user_id = $USER_ID;
   DELETE FROM portfolio_items     WHERE user_id = $USER_ID;
