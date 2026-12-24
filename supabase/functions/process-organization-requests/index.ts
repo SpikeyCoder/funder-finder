@@ -25,7 +25,7 @@
  * when CRON_SECRET is unset: this function writes to recipient_organizations
  * and sends email.
  *
- * Deploy with `--no-verify-jwt`, like send-reminders / process-notifications:
+ * Deploy with `--no-verify-jwt`, like process-notifications:
  * pg_net sends no JWT, so the gateway would reject every call otherwise. The
  * CRON_SECRET check above is this function's authentication.
  *

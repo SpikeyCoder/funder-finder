@@ -3,7 +3,7 @@
  * grant-writer and ai-draft read them.
  *
  *   - PDF:  npm:pdf-parse
- *   - DOCX: npm:mammoth
+ *   - DOCX: docx_text.ts
  *   - TXT:  UTF-8 decode
  *
  * The bucket accepts no other types.
@@ -11,7 +11,7 @@
 
 import { Buffer } from 'node:buffer';
 import pdfParse from 'npm:pdf-parse@1.1.1';
-import mammoth from 'npm:mammoth@1.8.0';
+import { docxText, singleSpaced } from './docx_text.ts';
 
 const PDF = 'application/pdf';
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -47,20 +47,21 @@ function fileType(path: string, storedType: string): string {
  */
 export async function uploadText(file: Blob, path: string, maxPages = 50): Promise<string> {
   const type = fileType(path, file.type);
-  const bytes = Buffer.from(await file.arrayBuffer());
+  const buffer = await file.arrayBuffer();
+  const bytes = Buffer.from(buffer);
 
   let raw: string;
   if (type === PDF) {
     raw = (await pdfParse(bytes, { max: maxPages })).text;
   } else if (type === DOCX) {
-    raw = (await mammoth.extractRawText({ buffer: bytes })).value;
+    raw = await docxText(new Uint8Array(buffer), MAX_CHARS);
   } else if (type === TXT) {
     raw = new TextDecoder('utf-8').decode(bytes);
   } else {
     throw new Error(`Unsupported file type: ${type || 'unknown'}`);
   }
 
-  raw = raw.replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').trim();
+  raw = singleSpaced(raw).trim();
   if (raw.length > MAX_CHARS) {
     raw = raw.slice(0, MAX_CHARS) + '\n\n[…truncated at 50 000 characters]';
   }

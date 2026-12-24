@@ -111,7 +111,7 @@ Without this, notifications will log to console instead of sending email.
 
 In the Supabase dashboard, go to Database → Extensions → enable `pg_cron`, then:
 
-`process-notifications`, `send-reminders` and `check-deadlines` only accept
+`process-notifications` and `check-deadlines` only accept
 calls that present `CRON_SECRET` (the Edge Function secret, also stored in
 Vault as `cron_secret`); with it unset, every call is refused, and a call with
 only a service-role bearer is refused too. pg_net sends no JWT, so deploy each

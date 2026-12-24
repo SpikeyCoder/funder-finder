@@ -40,7 +40,6 @@ instead. See risk-register entry **R-01**.
 | `suggest-peers` | Yes | Eligible for Phase 4. |
 | `check-deadlines` | Yes | Scheduled task — keep as service-role. |
 | `calendar-feed` | Yes | Public-by-token (.ics) — keep service-role for token-scoped reads. |
-| `send-reminders` | Yes | Scheduled task — keep as service-role. |
 | `filter-funders` | Yes | Eligible for Phase 4. |
 | `log-search-signal` | Yes | Anonymous logging — keep service-role; rate-limited. |
 | `get-funder-990-insights` | Yes | Eligible for Phase 4. |

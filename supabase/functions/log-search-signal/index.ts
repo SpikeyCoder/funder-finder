@@ -1,3 +1,4 @@
+import { authFromRequest } from '../_shared/auth.ts';
 import { corsHeaders } from '../_shared/cors.ts';
 /**
  * log-search-signal - Supabase Edge Function
@@ -42,32 +43,6 @@ async function sbFetch(path: string, options: RequestInit = {}) {
     throw new Error(`Supabase error [${res.status}] ${body.slice(0, 500)}`);
   }
   return res;
-}
-
-function base64UrlDecode(value: string): string | null {
-  try {
-    const padded = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
-    return atob(padded);
-  } catch {
-    return null;
-  }
-}
-
-function parseAuthUserId(authorization: string | null): string | null {
-  if (!authorization || !authorization.startsWith('Bearer ')) return null;
-  const token = authorization.slice(7).trim();
-  if (!token) return null;
-  const parts = token.split('.');
-  if (parts.length < 2) return null;
-  const payloadStr = base64UrlDecode(parts[1]);
-  if (!payloadStr) return null;
-  try {
-    const payload = JSON.parse(payloadStr);
-    if (payload?.role === 'authenticated' && typeof payload?.sub === 'string') return payload.sub;
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 function normalizeString(value: unknown, maxLength: number): string | null {
@@ -184,8 +159,7 @@ Deno.serve(async (req) => {
     // Supabase session JWT, or (b) the LOG_SEARCH_SIGNAL_ALLOW_ANON env var
     // is set to "1" AND the caller passes a per-IP soft rate limit
     // (see _ipBucketAllow below).
-    const authorization = req.headers.get('authorization');
-    const userId = parseAuthUserId(authorization);
+    const userId = await authFromRequest(req).then((auth) => auth.userId, () => null);
 
     const xForwardedFor = normalizeString(req.headers.get('x-forwarded-for'), 256);
     const ipHash = xForwardedFor ? await sha256Hex(xForwardedFor) : null;
