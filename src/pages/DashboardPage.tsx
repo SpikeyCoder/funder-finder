@@ -7,6 +7,7 @@ import NavBar from '../components/NavBar';
 
 interface ProjectWithCounts {
   id: string;
+  user_id: string;
   name: string;
   description?: string;
   updated_at: string;
@@ -24,6 +25,7 @@ export default function DashboardPage() {
   const navigate = useNavigate();
   const { user, loading } = useAuth();
   const [projects, setProjects] = useState<ProjectWithCounts[]>([]);
+  const [shared, setShared] = useState<ProjectWithCounts[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,12 +43,14 @@ export default function DashboardPage() {
       const { data, error: fetchError } = await supabase
         .from('projects')
         .select('*, tracked_grants(count), project_matches(count)')
-        .eq('user_id', user!.id)
         .order('updated_at', { ascending: false });
 
       if (fetchError) throw fetchError;
 
-      setProjects(data || []);
+      // Row-level security adds the projects a team shares with this person
+      const all: ProjectWithCounts[] = data || [];
+      setProjects(all.filter((project) => project.user_id === user!.id));
+      setShared(all.filter((project) => project.user_id !== user!.id));
     } catch (err) {
       console.error('Error loading projects:', err);
       setError('Failed to load projects. Please try again.');
@@ -94,6 +98,48 @@ export default function DashboardPage() {
     }
     return project.project_matches[0]?.count || 0;
   };
+
+  const renderCard = (project: ProjectWithCounts) => (
+    <button
+      key={project.id}
+      onClick={() => navigate(`/projects/${project.id}`)}
+      className="bg-[#161b22] border border-[#30363d] rounded-lg p-6 hover:border-[#58a6ff] hover:shadow-lg transition-all duration-200 text-left group"
+    >
+      {/* Project Name */}
+      <h3 className="text-lg font-semibold text-white group-hover:text-[#58a6ff] transition-colors mb-2">
+        {project.name}
+      </h3>
+
+      {/* Description */}
+      {project.description && (
+        <p className="text-sm text-gray-400 mb-4 line-clamp-2">
+          {truncateText(project.description, 2)}
+        </p>
+      )}
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 gap-4 mb-4">
+        <div className="bg-[#0d1117] rounded-sm p-3">
+          <div className="text-xs text-gray-400 uppercase tracking-wide">Matched</div>
+          <div className="text-2xl font-bold text-white">
+            {getMatchesCount(project)}
+          </div>
+        </div>
+        <div className="bg-[#0d1117] rounded-sm p-3">
+          <div className="text-xs text-gray-400 uppercase tracking-wide">Tracked</div>
+          <div className="text-2xl font-bold text-white">
+            {getSavedFundersCount(project)}
+          </div>
+        </div>
+      </div>
+
+      {/* Last Updated */}
+      <div className="flex items-center gap-2 text-xs text-gray-400">
+        <Calendar size={14} />
+        <span>Updated {formatDate(project.updated_at)}</span>
+      </div>
+    </button>
+  );
 
   if (loading || projectsLoading) {
     return (
@@ -154,48 +200,17 @@ export default function DashboardPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {projects.map((project) => (
-                <button
-                  key={project.id}
-                  onClick={() => navigate(`/projects/${project.id}`)}
-                  className="bg-[#161b22] border border-[#30363d] rounded-lg p-6 hover:border-[#58a6ff] hover:shadow-lg transition-all duration-200 text-left group"
-                >
-                  {/* Project Name */}
-                  <h3 className="text-lg font-semibold text-white group-hover:text-[#58a6ff] transition-colors mb-2">
-                    {project.name}
-                  </h3>
-
-                  {/* Description */}
-                  {project.description && (
-                    <p className="text-sm text-gray-400 mb-4 line-clamp-2">
-                      {truncateText(project.description, 2)}
-                    </p>
-                  )}
-
-                  {/* Stats */}
-                  <div className="grid grid-cols-2 gap-4 mb-4">
-                    <div className="bg-[#0d1117] rounded-sm p-3">
-                      <div className="text-xs text-gray-400 uppercase tracking-wide">Matched</div>
-                      <div className="text-2xl font-bold text-white">
-                        {getMatchesCount(project)}
-                      </div>
-                    </div>
-                    <div className="bg-[#0d1117] rounded-sm p-3">
-                      <div className="text-xs text-gray-400 uppercase tracking-wide">Tracked</div>
-                      <div className="text-2xl font-bold text-white">
-                        {getSavedFundersCount(project)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Last Updated */}
-                  <div className="flex items-center gap-2 text-xs text-gray-400">
-                    <Calendar size={14} />
-                    <span>Updated {formatDate(project.updated_at)}</span>
-                  </div>
-                </button>
-              ))}
+              {projects.map(renderCard)}
             </div>
+          )}
+
+          {shared.length > 0 && (
+            <section className="mt-12">
+              <h2 className="text-2xl font-bold text-white mb-6">Shared with you</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {shared.map(renderCard)}
+              </div>
+            </section>
           )}
         </div>
       </main>

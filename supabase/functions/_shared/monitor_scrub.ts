@@ -27,6 +27,7 @@ export function scrub(text: string): string {
     .replace(/\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g, "[jwt]")
     // A share link's token is a secret, wherever the link appears.
     .replace(/\/shared\/[^\s/?#)"'`]+/gi, "/shared/:id")
+    .replace(/\/team\/accept\/[^\s/?#)"'`]+/gi, "/team/accept/:id")
     .replace(EMAIL, "[email]");
 }
 
@@ -51,7 +52,7 @@ export function errorTypeName(name: unknown): string {
 
 // The app's routes (src/App.tsx; tests/monitoring.test.mjs checks they match).
 // ':id' marks a parameter. /shared/:id is a share link whose id is a secret
-// token: it must never be stored or shown.
+// token: it must never be stored or shown. So is /team/accept/:id's.
 export const ROUTES = [
   "/", "/applications", "/browse", "/contact", "/dashboard", "/funder/:id", "/grant-writer", "/import",
   "/login", "/mission", "/onboarding/first-project", "/onboarding/matches", "/onboarding/profile",
@@ -59,7 +60,7 @@ export const ROUTES = [
   "/projects/:id/calendar", "/projects/:id/matches", "/projects/:id/peers", "/projects/:id/settings",
   "/projects/:id/tracker", "/projects/new", "/projects/new/chat", "/recipient/:id", "/reports", "/results",
   "/saved", "/search", "/settings", "/settings/team", "/settings/team/activity", "/shared/:id", "/signup",
-  "/tasks", "/terms",
+  "/tasks", "/team/accept/:id", "/terms",
 ];
 
 const ROUTE_PATTERNS = ROUTES.map((r) => ({

@@ -87,7 +87,7 @@ const SPA_ROUTES = new Set([
   '/reports', '/applications', '/import', '/privacy', '/contact', '/terms',
 ]);
 const SPA_ROUTE_PREFIXES = [
-  '/funder/', '/recipient/', '/projects/', '/onboarding/', '/shared/',
+  '/funder/', '/recipient/', '/projects/', '/onboarding/', '/shared/', '/team/accept/',
 ];
 
 function isSpaRoute(pathname) {

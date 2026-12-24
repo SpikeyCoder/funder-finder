@@ -32,6 +32,7 @@ const BrowsePage = lazy(() => import('./pages/BrowsePage'));
 const UserSettingsPage = lazy(() => import('./pages/UserSettingsPage'));
 const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
 const MyTasksPage = lazy(() => import('./pages/MyTasksPage'));
+const AcceptInvitationPage = lazy(() => import('./pages/AcceptInvitationPage'));
 const TeamSettingsPage = lazy(() => import('./pages/TeamSettingsPage'));
 const SharedViewPage = lazy(() => import('./pages/SharedViewPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
@@ -122,6 +123,7 @@ function AnimatedRoutes() {
           <Route path="/settings" element={<AuthGuard><UserSettingsPage /></AuthGuard>} />
           <Route path="/settings/team" element={<AuthGuard><TeamSettingsPage /></AuthGuard>} />
           <Route path="/settings/team/activity" element={<AuthGuard><TeamSettingsPage /></AuthGuard>} />
+          <Route path="/team/accept/:token" element={<AuthGuard><AcceptInvitationPage /></AuthGuard>} />
           <Route path="/portfolio" element={<AuthGuard><PortfolioPage /></AuthGuard>} />
           <Route path="/tasks" element={<AuthGuard><MyTasksPage /></AuthGuard>} />
           <Route path="/reports" element={<AuthGuard><ReportsPage /></AuthGuard>} />
