@@ -4,6 +4,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { projectAccess } from "../_shared/project_access.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -50,10 +51,15 @@ Deno.serve(async (req: Request) => {
     await ensureDefaultStatuses(supabase, userId);
 
     if (req.method === 'GET') {
+      // A project uses its owner's statuses, whoever is looking at it
+      const projectId = new URL(req.url).searchParams.get('project_id');
+      const access = projectId ? await projectAccess(supabase, projectId, userId) : null;
+      if (projectId && !access) return errorResponse(req, 'Project not found', 404);
+      const ownerId = access?.ownerId ?? userId;
       const { data, error } = await supabase
         .from('pipeline_statuses')
         .select('*')
-        .eq('user_id', userId)
+        .eq('user_id', ownerId)
         .order('sort_order', { ascending: true });
       if (error) return errorResponse(req, error.message, 500);
       return jsonResponse(req, data || []);

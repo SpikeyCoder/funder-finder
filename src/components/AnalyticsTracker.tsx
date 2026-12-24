@@ -16,7 +16,9 @@ export default function AnalyticsTracker() {
   }, []);
 
   useEffect(() => {
-    const currentPath = `${location.pathname}${location.search}${location.hash}`;
+    // An invitation's link holds its token, which isn't for the statistics
+    const pathname = location.pathname.replace(/^\/team\/accept\/.*/, '/team/accept');
+    const currentPath = `${pathname}${location.search}${location.hash}`;
     if (lastTrackedPath.current === currentPath) return;
 
     lastTrackedPath.current = currentPath;

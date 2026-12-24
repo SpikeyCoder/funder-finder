@@ -178,6 +178,10 @@ export default function ProjectWorkspace() {
   // Grant detail drawer
   const [selectedGrant, setSelectedGrant] = useState<TrackedGrant | null>(null);
   const [grantTasks, setGrantTasks] = useState<GrantTask[]>([]);
+  // A teammate's project: grants and tasks may be editable, the rest is its owner's
+  const isOwner = !!project && project.user_id === user?.id;
+  const [teamCanEdit, setTeamCanEdit] = useState(false);
+  const canEdit = isOwner || teamCanEdit;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerVisible, setDrawerVisible] = useState(false); // for slide animation
 
@@ -337,7 +341,7 @@ export default function ProjectWorkspace() {
       const headers = await getEdgeFunctionHeaders();
 
       // Load pipeline statuses
-      const statusRes = await fetch(PIPELINE_STATUSES_URL, { headers });
+      const statusRes = await fetch(`${PIPELINE_STATUSES_URL}?project_id=${id}`, { headers });
       if (statusRes.ok) {
         const statuses = await statusRes.json();
         setPipelineStatuses(statuses);
@@ -347,6 +351,7 @@ export default function ProjectWorkspace() {
       const grantsRes = await fetch(`${TRACKED_GRANTS_URL}?project_id=${id}`, { headers });
       if (grantsRes.ok) {
         const data = await grantsRes.json();
+        setTeamCanEdit(data.can_edit === true);
         if (!statusUpdateInFlight.current) setTrackedGrants(data.grants || []);
       }
     } catch (err) {
@@ -691,9 +696,11 @@ export default function ProjectWorkspace() {
     }
     // Load reference docs
     setRefDocError('');
-    loadRefDocs(grant.id).catch(err => console.error('Error loading reference documents:', err));
-    // Load compliance
-    loadCompliance(grant.id);
+    if (isOwner) {
+      loadRefDocs(grant.id).catch(err => console.error('Error loading reference documents:', err));
+      // Load compliance
+      loadCompliance(grant.id);
+    }
   };
 
   // Add task to grant
@@ -1187,6 +1194,11 @@ export default function ProjectWorkspace() {
             <div className="flex-1">
               <h1 className="text-3xl font-bold text-white">{project.name}</h1>
               {project.description && <p className="text-gray-400 mt-2">{project.description}</p>}
+              {!isOwner && !trackerLoading && (
+                <p className="text-sm text-gray-400 mt-2">
+                  Shared with you by your team. {canEdit ? 'You can edit its grants and tasks.' : 'You can view it, but not edit it.'}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1195,7 +1207,7 @@ export default function ProjectWorkspace() {
           {/* Tabs */}
           <div className="mb-8 overflow-x-auto">
             <div className="flex gap-2 border-b border-[#30363d] pb-4 min-w-max sm:min-w-0">
-              {(['matches', 'tracker', 'calendar', 'peers', 'settings'] as TabType[]).map(tab => (
+              {(['matches', 'tracker', 'calendar', 'peers', ...(isOwner ? ['settings'] : [])] as TabType[]).map(tab => (
                 <button key={tab} onClick={() => handleTabChange(tab)}
                   className={`px-4 py-2 rounded-lg font-medium transition-colors whitespace-nowrap capitalize ${activeTab === tab ? 'bg-blue-600/20 text-blue-400 border border-blue-500' : 'text-gray-400 hover:text-white'}`}>
                   {tab}
@@ -1214,11 +1226,13 @@ export default function ProjectWorkspace() {
                 <p className="text-sm text-gray-400">
                   {matches.length > 0 ? `${matches.length} matched funder${matches.length !== 1 ? 's' : ''}` : ''}
                 </p>
-                <button onClick={() => computeMatches()} disabled={computing}
-                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors">
-                  <RefreshCw size={16} className={computing ? 'animate-spin' : ''} />
-                  {computing ? 'Computing...' : matches.length > 0 ? 'Refresh Matches' : 'Compute Matches'}
-                </button>
+                {isOwner && (
+                  <button onClick={() => computeMatches()} disabled={computing}
+                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors">
+                    <RefreshCw size={16} className={computing ? 'animate-spin' : ''} />
+                    {computing ? 'Computing...' : matches.length > 0 ? 'Refresh Matches' : 'Compute Matches'}
+                  </button>
+                )}
               </div>
               {matchesLoading && !computing ? (
                 <div className="flex items-center justify-center py-12"><Loader className="animate-spin text-gray-400" size={24} /></div>
@@ -1231,7 +1245,7 @@ export default function ProjectWorkspace() {
               ) : matches.length === 0 ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <p className="text-gray-400 mb-2">No matches computed yet.</p>
-                  <p className="text-gray-400 text-sm">Click "Compute Matches" above or update your project criteria in Settings.</p>
+                  {isOwner && <p className="text-gray-400 text-sm">Click "Compute Matches" above or update your project criteria in Settings.</p>}
                 </div>
               ) : (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
@@ -1257,7 +1271,7 @@ export default function ProjectWorkspace() {
                             <td className="px-6 py-4 text-gray-400">{m.gives_to_peers ? 'Yes' : '—'}</td>
                             <td className="px-6 py-4 text-right">
                               <button onClick={(e) => { e.stopPropagation(); handleSaveFunder(m.funder_ein, m.funder_name || m.funder_ein); }}
-                                disabled={trackedGrants.some(tg => tg.funder_ein === m.funder_ein)}
+                                disabled={!canEdit || trackedGrants.some(tg => tg.funder_ein === m.funder_ein)}
                                 className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-sm text-sm font-medium transition-colors">
                                 {trackedGrants.some(tg => tg.funder_ein === m.funder_ein) ? 'Tracked' : 'Track'}
                               </button>
@@ -1277,22 +1291,28 @@ export default function ProjectWorkspace() {
             <div>
               {/* Tracker toolbar */}
               <div className="flex flex-wrap items-center gap-2 mb-4">
-                <button onClick={() => setAddGrantOpen(true)}
-                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
-                  <Plus size={16} /> Add Grant
-                </button>
-                <button onClick={() => { setCsvImportOpen(true); setCsvStep(1); }}
-                  className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors">
-                  <Upload size={14} /> Import CSV
-                </button>
+                {canEdit && (
+                  <>
+                    <button onClick={() => setAddGrantOpen(true)}
+                      className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
+                      <Plus size={16} /> Add Grant
+                    </button>
+                    <button onClick={() => { setCsvImportOpen(true); setCsvStep(1); }}
+                      className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors">
+                      <Upload size={14} /> Import CSV
+                    </button>
+                  </>
+                )}
                 <button onClick={handleCsvExport} disabled={trackedGrants.length === 0}
                   className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors disabled:opacity-50">
                   <Download size={14} /> Export CSV
                 </button>
-                <button onClick={() => setShowShareDialog(true)}
-                  className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors">
-                  <ExternalLink size={14} /> Share
-                </button>
+                {isOwner && (
+                  <button onClick={() => setShowShareDialog(true)}
+                    className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors">
+                    <ExternalLink size={14} /> Share
+                  </button>
+                )}
                 <span className="text-sm text-gray-400 ml-auto">
                   {trackedGrants.length} grant{trackedGrants.length !== 1 ? 's' : ''} tracked
                 </span>
@@ -1364,7 +1384,7 @@ export default function ProjectWorkspace() {
               ) : trackedGrants.length === 0 ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <p className="text-gray-400 mb-2">No grants tracked yet.</p>
-                  <p className="text-gray-400 text-sm">Save funders from Matches, add grants manually, or import from CSV.</p>
+                  {canEdit && <p className="text-gray-400 text-sm">Save funders from Matches, add grants manually, or import from CSV.</p>}
                 </div>
               ) : (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
@@ -1408,6 +1428,7 @@ export default function ProjectWorkspace() {
                                   <select
                                     value={grant.status_id}
                                     onChange={e => handleUpdateGrantStatus(grant.id, e.target.value)}
+                                    disabled={!canEdit}
                                     className="bg-transparent border-0 text-sm text-white focus:outline-hidden cursor-pointer"
                                     aria-label="Grant status"
                                   >
@@ -1429,9 +1450,11 @@ export default function ProjectWorkspace() {
                               <td className="px-4 py-3 text-gray-400 text-xs uppercase">{grant.source}</td>
                               <td className="px-4 py-3 text-right" onClick={e => e.stopPropagation()}>
                                 <div className="flex items-center justify-end gap-1">
-                                  <button onClick={() => handleGenerateDraft(grant)} className="p-1.5 text-gray-400 hover:text-purple-400 transition-colors" title="Generate AI Draft">
-                                    <Sparkles size={14} />
-                                  </button>
+                                  {isOwner && (
+                                    <button onClick={() => handleGenerateDraft(grant)} className="p-1.5 text-gray-400 hover:text-purple-400 transition-colors" title="Generate AI Draft">
+                                      <Sparkles size={14} />
+                                    </button>
+                                  )}
                                   <button onClick={() => openGrantDetail(grant)} className="p-1.5 text-gray-400 hover:text-green-400 transition-colors" title="Tasks & Details">
                                     <ClipboardList size={14} />
                                   </button>
@@ -1440,9 +1463,11 @@ export default function ProjectWorkspace() {
                                       <ExternalLink size={14} />
                                     </button>
                                   )}
-                                  <button onClick={() => handleDeleteGrant(grant.id)} className="p-1.5 text-gray-400 hover:text-red-400 transition-colors" title="Remove">
-                                    <Trash2 size={14} />
-                                  </button>
+                                  {canEdit && (
+                                    <button onClick={() => handleDeleteGrant(grant.id)} className="p-1.5 text-gray-400 hover:text-red-400 transition-colors" title="Remove">
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -1479,7 +1504,7 @@ export default function ProjectWorkspace() {
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <Users size={32} className="mx-auto text-gray-400 mb-3" />
                   <p className="text-gray-400 mb-2">No peer organizations found.</p>
-                  <p className="text-gray-400 text-sm">Try updating your project description and location in Settings, then click "Refresh Peers".</p>
+                  {isOwner && <p className="text-gray-400 text-sm">Try updating your project description and location in Settings, then click "Refresh Peers".</p>}
                 </div>
               ) : (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
@@ -1636,10 +1661,12 @@ export default function ProjectWorkspace() {
                         <span>Grant deadline</span>
                       </div>
                     </div>
-                    <button onClick={() => navigate(`/projects/${id}/settings`)}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
-                      Calendar Settings
-                    </button>
+                    {isOwner && (
+                      <button onClick={() => navigate(`/projects/${id}/settings`)}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
+                        Calendar Settings
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -1647,7 +1674,10 @@ export default function ProjectWorkspace() {
           )}
 
           {/* SETTINGS TAB */}
-          {activeTab === 'settings' && (
+          {activeTab === 'settings' && !isOwner && (
+            <p className="text-gray-400">Only the person who created this project can change its settings.</p>
+          )}
+          {activeTab === 'settings' && isOwner && (
             <div className="max-w-3xl space-y-6">
               <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6">
                 <h2 className="text-lg font-semibold text-white mb-4">Basic Information</h2>
@@ -2026,7 +2056,7 @@ export default function ProjectWorkspace() {
                     style={{ backgroundColor: (pipelineStatuses.find(s => s.id === selectedGrant.status_id)?.color) || '#9ca3af' }}
                     aria-hidden="true"
                   />
-                  <select value={selectedGrant.status_id}
+                  <select value={selectedGrant.status_id} disabled={!canEdit}
                     onChange={e => { handleUpdateGrantStatus(selectedGrant.id, e.target.value); setSelectedGrant(prev => prev ? { ...prev, status_id: e.target.value } : prev); }}
                     className="bg-transparent border-0 text-white text-xs font-medium focus:outline-hidden cursor-pointer"
                     aria-label="Grant status">
@@ -2066,7 +2096,7 @@ export default function ProjectWorkspace() {
                         <p className="text-sm text-white">
                           {selectedGrant.deadline ? new Date(selectedGrant.deadline).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—'}
                         </p>
-                        {selectedGrant.grant_url && (
+                        {canEdit && selectedGrant.grant_url && (
                           <button
                             onClick={() => { setDeadlineFetchNote(null); autoFillDeadline(); }}
                             disabled={fetchingDeadline}
@@ -2108,11 +2138,12 @@ export default function ProjectWorkspace() {
                     <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">Notes</p>
                     <textarea
                       value={selectedGrant.notes || ''}
+                      readOnly={!canEdit}
                       onChange={e => setSelectedGrant(prev => prev ? { ...prev, notes: e.target.value } : prev)}
-                      onBlur={() => selectedGrant && handleUpdateGrant(selectedGrant.id, { notes: selectedGrant.notes } as any)}
+                      onBlur={() => canEdit && selectedGrant && handleUpdateGrant(selectedGrant.id, { notes: selectedGrant.notes } as any)}
                       rows={2}
                       className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500 resize-none"
-                      placeholder="Add notes about this grant..."
+                      placeholder={canEdit ? 'Add notes about this grant...' : 'No notes'}
                     />
                   </div>
                 </div>
@@ -2135,10 +2166,12 @@ export default function ProjectWorkspace() {
               <div className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'tasks' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-3">
-                  {grantTasks.length === 0 && <p className="text-xs text-gray-400">No tasks yet. Add one below.</p>}
+                  {grantTasks.length === 0 && <p className="text-xs text-gray-400">No tasks yet.{canEdit && ' Add one below.'}</p>}
                   {grantTasks.map(task => (
                     <div key={task.id} className={`flex items-start gap-2.5 p-2.5 rounded-lg ${task.is_overdue ? 'bg-red-900/10 border border-red-900/30' : 'bg-[#0d1117]'}`}>
                       <button onClick={() => handleToggleTask(task.id, task.status)}
+                        disabled={!canEdit && task.assignee_user_id !== user?.id}
+                        aria-label={task.status === 'done' ? `Reopen ${task.title}` : `Finish ${task.title}`}
                         className={`mt-0.5 shrink-0 ${task.status === 'done' ? 'text-green-400' : 'text-gray-400 hover:text-gray-300'}`}>
                         <CheckCircle size={15} />
                       </button>
@@ -2157,7 +2190,7 @@ export default function ProjectWorkspace() {
                     </div>
                   ))}
                   {/* Add task form */}
-                  <div className="pt-1 space-y-2">
+                  <div className={canEdit ? 'pt-1 space-y-2' : 'hidden'}>
                     <div className="flex gap-2">
                       <input type="text" value={newTaskTitle} onChange={e => setNewTaskTitle(e.target.value)}
                         placeholder="New task..." onKeyDown={e => e.key === 'Enter' && handleAddTask()}
@@ -2180,6 +2213,7 @@ export default function ProjectWorkspace() {
                 </div>
               </div>
 
+              {isOwner && (<>
               {/* ═══ Section 3: Post-Award Requirements ═══ */}
               <button onClick={() => setDrawerSection(drawerSection === 'compliance' ? '' : 'compliance')}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
@@ -2439,6 +2473,7 @@ export default function ProjectWorkspace() {
                 </div>
                 </div>
               </div>
+              </>)}
             </div>
           </div>
         </div>

@@ -1,364 +1,273 @@
-// Phase 4A: Team invitation & member management.
+// Teams: invitations, who is in the team, and what they may do.
 //
-// Auth: local JWT decode via authFromRequest + adminClient (service-role for
-// user-filtered queries). Replaces the createUserScopedClient flow that was
-// unreliable in the Edge runtime (HTML error pages from Supabase Auth
-// causing "Unexpected token '<'" JSON parse failures).
-//
-// The service-role client is used for all data queries, filtered explicitly
-// by user_id from the JWT sub claim — same pattern as tracked-grants,
-// pipeline-statuses, portfolio, and grant-tasks.
-//
-// A separate service-role client is still needed for auth admin lookups
-// (getUserById for email resolution, paginated listUsers for invite-by-email).
-//
-// TODO (future PR): replace the paginated `listUsers` walk with a
-// SECURITY DEFINER Postgres function `find_user_by_email(text)`
-// returning `(id uuid, exists bool)` so the lookup is O(1) and never
-// returns more than one record. Tracked in compliance/risk-register.md.
+// Someone joins only by accepting an invitation, signed in with the address it
+// was sent to. A team belongs to one person, its owner; org_members holds
+// everyone else in it (migration 20261224050000). Membership changes go
+// through that migration's functions, which only the service role can call,
+// so every branch here checks the caller first.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { authFromRequest, adminClient as sharedAdminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
-import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { adminClient, authFromRequest, statusForAuthError } from "../_shared/auth.ts";
+import { corsHeaders } from "../_shared/cors.ts";
+import { escapeHtml, isEmailAddress, subjectLine } from "../_shared/email_text.ts";
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
-const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+const MAILGUN_API_KEY = Deno.env.get('MAILGUN_API_KEY') || '';
+const MAILGUN_DOMAIN = Deno.env.get('MAILGUN_DOMAIN') || 'mg.fundermatch.org';
+const DAY = 24 * 60 * 60;
 
-const CORS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
-function CORS(req: Request | null = null): Record<string, string> {
-  return _corsHeaders(req?.headers.get("origin") ?? null, CORS_OPTS);
-}
+const ROLES: Record<string, string> = {
+  admin: 'an admin',
+  editor: 'an editor',
+  viewer: 'a viewer',
+  partner: 'an external partner',
+};
+const PARTNER_TYPES = ['fiscal_sponsor', 'consultant', 'evaluator', 'board_advisor', 'program_partner', 'other'];
+
+const NOT_JOINED: Record<string, [string, number]> = {
+  not_found: ["This invitation isn't open any more. Ask for a new one.", 404],
+  other_email: ['This invitation was sent to a different email address. Sign in with that address to accept it.', 403],
+  in_a_team: ['You are already in a team. Leave it on the Team page first, then accept.', 409],
+  owns_a_team: ['You have a team of your own. Remove its members on the Team page first, then accept.', 409],
+};
 
 function json(req: Request, data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...CORS(req), 'Content-Type': 'application/json' },
+    headers: {
+      ...corsHeaders(req.headers.get('origin'), { methods: 'GET, POST, PUT, DELETE, OPTIONS' }),
+      'Content-Type': 'application/json',
+    },
   });
 }
 
-// Lazily create a service-role client only when an admin auth lookup is
-// required (getUserById, listUsers). The shared adminClient() from auth.ts
-// is used for data queries; this one is for auth-admin API calls that
-// require access to supabase.auth.admin.
-let _authAdminClient: ReturnType<typeof createClient> | null = null;
-function authAdminClient() {
-  if (!_authAdminClient) {
-    if (!SUPABASE_SERVICE_KEY) {
-      throw new Error('SUPABASE_SERVICE_ROLE_KEY not configured');
-    }
-    _authAdminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-  }
-  return _authAdminClient;
-}
+// deno-lint-ignore no-explicit-any
+type Db = any;
 
-/**
- * Resolve a user's email by id via the auth admin API. Used only for
- * displaying member emails on the team list; never used for auth.
- * Returns the empty string if the user cannot be resolved.
- */
-async function lookupEmailById(userId: string): Promise<string> {
-  try {
-    const { data } = await authAdminClient().auth.admin.getUserById(userId);
-    return data?.user?.email || '';
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Find an auth user by email using a paginated `listUsers` walk with
- * **early exit on first match**. Bounds the per-request data returned
- * to one page (perPage=200) at a time and aborts as soon as the target
- * is found, instead of materialising the full user table in memory the
- * way the previous implementation did.
- *
- * Returns `null` if no user with that email exists across all pages
- * checked, up to MAX_PAGES (~10k users at perPage=200 — well above
- * current org size; revisit before scaling).
- *
- * Pen-test 2026-05-11 FM-2026-05-11-01b. This is a defensive interim
- * fix; a SECURITY DEFINER Postgres function for O(1) lookup is the
- * intended successor (see TODO above).
- */
-async function findAuthUserByEmail(email: string): Promise<{ id: string; email: string } | null> {
-  const target = email.toLowerCase().trim();
-  if (!target) return null;
-  const PER_PAGE = 200;
-  const MAX_PAGES = 50;
-  const admin = authAdminClient();
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    // The supabase-js admin client returns at most `perPage` users per
-    // call; an empty page indicates the end of the user table.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (admin.auth.admin as any).listUsers({ page, perPage: PER_PAGE });
-    if (error) throw error;
-    const users = data?.users || [];
-    if (users.length === 0) return null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const hit = users.find((u: any) => (u.email || '').toLowerCase() === target);
-    if (hit) return { id: hit.id, email: hit.email };
-    if (users.length < PER_PAGE) return null;
-  }
-  return null;
-}
-
-// Helper: verify the calling user is an admin: by role for anyone who
-// is or was a team's member, or as the owner of a project for someone never in one.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function isAdmin(supabase: any, userId: string): Promise<boolean> {
+/** The team someone is in and their role there. Someone in nobody else's team owns their own. */
+async function teamOf(supabase: Db, userId: string): Promise<{ owner: string; role: string }> {
   const { data, error } = await supabase
-    .from('org_members')
-    .select('role, status')
-    .eq('user_id', userId);
+    .from('org_members').select('team_owner, role').eq('user_id', userId).eq('status', 'active').maybeSingle();
   if (error) throw error;
-  if (data.length > 0) return data.some((m: { role: string; status: string }) => m.role === 'admin' && m.status === 'active');
-  const { data: projects } = await supabase
-    .from('projects')
-    .select('id')
-    .eq('user_id', userId)
-    .limit(1);
-  return !!(projects && projects.length > 0);
+  return data ? { owner: data.team_owner, role: data.role } : { owner: userId, role: 'owner' };
+}
+
+const isAdmin = (role: string) => role === 'owner' || role === 'admin';
+
+async function emailOf(supabase: Db, userId: string): Promise<string> {
+  const { data, error } = await supabase.auth.admin.getUserById(userId);
+  if (error) throw error;
+  return data.user.email ?? '';
+}
+
+async function withinLimit(supabase: Db, key: string, limit: number): Promise<boolean> {
+  const { data, error } = await supabase.rpc('check_rate_limit', { p_key: key, p_limit: limit, p_window_seconds: DAY });
+  if (error) throw error;
+  return data !== false;
+}
+
+async function emailInvitation(to: string, inviter: string, role: string, token: string): Promise<void> {
+  if (!MAILGUN_API_KEY) throw new Error('MAILGUN_API_KEY is not set');
+  const link = `https://fundermatch.org/team/accept/${token}`;
+  const form = new FormData();
+  form.append('from', `FunderMatch <notifications@${MAILGUN_DOMAIN}>`);
+  form.append('to', to);
+  form.append('subject', subjectLine(`${inviter} invited you to their FunderMatch team`));
+  form.append('o:tracking', 'no');
+  form.append('html', `
+    <h2>Join a team on FunderMatch</h2>
+    <p>${escapeHtml(inviter)} invited you to work on grants together, as ${ROLES[role]}.</p>
+    <p><a href="${link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">See the invitation</a></p>
+    <p>Sign in with this email address to accept. If you don't have an account yet, create one with this address, then open this link again.</p>
+    <p style="color:#6b7280;font-size:12px;">The invitation is open for 7 days. If you don't know this person, ignore this email and nothing happens.</p>
+  `);
+  const response = await fetch(`https://api.mailgun.net/v3/${MAILGUN_DOMAIN}/messages`, {
+    method: 'POST',
+    headers: { Authorization: 'Basic ' + btoa('api:' + MAILGUN_API_KEY) },
+    body: form,
+  });
+  if (!response.ok) throw new Error(`Mailgun error: ${response.status} ${await response.text()}`);
+}
+
+async function listTeam(supabase: Db, userId: string) {
+  const me = await teamOf(supabase, userId);
+  let query = supabase
+    .from('org_members').select('user_id, role, partner_org_name, partner_type, created_at')
+    .eq('team_owner', me.owner).eq('status', 'active').order('created_at');
+  // A partner sees whose team it is, not who else is in it
+  if (me.role === 'partner') query = query.eq('user_id', userId);
+  const { data: rows, error } = await query;
+  if (error) throw error;
+  const people = [{ user_id: me.owner, role: 'owner', partner_org_name: null, partner_type: null, created_at: null }, ...rows];
+
+  const ids = people.map((p) => p.user_id);
+  const sharing = me.role === 'partner' ? [] : people.filter((p) => p.role !== 'partner').map((p) => p.user_id);
+  const partners = isAdmin(me.role) ? people.filter((p) => p.role === 'partner').map((p) => p.user_id) : [];
+  const [emails, profiles, projects, access, invitations] = await Promise.all([
+    Promise.all(ids.map((id) => emailOf(supabase, id))),
+    supabase.from('user_profiles').select('id, display_name, organization_name').in('id', ids),
+    supabase.from('projects').select('id, name, user_id, updated_at, tracked_grants(count)')
+      .in('user_id', sharing).order('updated_at', { ascending: false }),
+    supabase.from('project_access').select('project_id, user_id, permission').in('user_id', partners),
+    isAdmin(me.role)
+      ? supabase.from('invitations').select('id, email, role, created_at, expires_at')
+        .eq('team_owner', me.owner).eq('status', 'pending').order('created_at')
+      : { data: [], error: null },
+  ]);
+  for (const result of [profiles, projects, access, invitations]) if (result.error) throw result.error;
+
+  const members = people.map((person, i) => {
+    const profile = profiles.data.find((p: { id: string }) => p.id === person.user_id);
+    return {
+      ...person,
+      email: emails[i],
+      display_name: profile?.display_name ?? null,
+      organization_name: profile?.organization_name ?? null,
+      projects: projects.data
+        .filter((p: { user_id: string }) => p.user_id === person.user_id)
+        // deno-lint-ignore no-explicit-any
+        .map((p: any) => ({ id: p.id, name: p.name, updated_at: p.updated_at, grant_count: p.tracked_grants[0]?.count ?? 0 })),
+      access: Object.fromEntries(
+        access.data
+          .filter((a: { user_id: string }) => a.user_id === person.user_id)
+          .map((a: { project_id: string; permission: string }) => [a.project_id, a.permission === 'view' ? 'view' : 'edit']),
+      ),
+    };
+  });
+  return { my_role: me.role, members, invitations: invitations.data };
+}
+
+// deno-lint-ignore no-explicit-any
+async function invite(req: Request, supabase: Db, userId: string, body: any) {
+  const me = await teamOf(supabase, userId);
+  if (!isAdmin(me.role)) return json(req, { error: 'Only the owner and admins can invite people' }, 403);
+
+  const email = String(body.email ?? '').trim().toLowerCase();
+  const role = body.role ?? 'editor';
+  if (!isEmailAddress(email)) return json(req, { error: 'Enter one email address' }, 400);
+  if (!Object.hasOwn(ROLES, role)) return json(req, { error: 'Choose a role' }, 400);
+  const partner = role === 'partner'
+    ? {
+      partner_org_name: String(body.partner_org_name ?? '').trim().slice(0, 200) || null,
+      partner_type: PARTNER_TYPES.includes(body.partner_type) ? body.partner_type : null,
+    }
+    : {};
+
+  const { data: rows, error: rowsError } = await supabase
+    .from('org_members').select('user_id').eq('team_owner', me.owner);
+  if (rowsError) throw rowsError;
+  const emails = await Promise.all([me.owner, ...rows.map((r: { user_id: string }) => r.user_id)].map((id) => emailOf(supabase, id)));
+  if (emails.some((e) => e.toLowerCase() === email)) return json(req, { error: 'This person is already in the team' }, 409);
+
+  if (!await withinLimit(supabase, `team-invite:${userId}`, 20) || !await withinLimit(supabase, `team-invite-to:${email}`, 5)) {
+    return json(req, { error: 'Too many invitations today. Try again tomorrow.' }, 429);
+  }
+
+  const { error: expireError } = await supabase
+    .from('invitations').update({ status: 'expired' })
+    .eq('team_owner', me.owner).eq('email', email).eq('status', 'pending').lt('expires_at', new Date().toISOString());
+  if (expireError) throw expireError;
+  const { data: created, error } = await supabase
+    .from('invitations').insert({ email, role, invited_by: userId, team_owner: me.owner, ...partner })
+    .select('id, token').single();
+  if (error?.code === '23505') return json(req, { error: 'This person already has an open invitation' }, 409);
+  if (error) throw error;
+
+  try {
+    await emailInvitation(email, await emailOf(supabase, userId), role, created.token);
+  } catch (err) {
+    console.error('team-invite: email not sent:', err);
+    const { error: revokeError } = await supabase.from('invitations').update({ status: 'revoked' }).eq('id', created.id);
+    if (revokeError) console.error('team-invite: could not revoke the unsent invitation:', revokeError);
+    return json(req, { error: "The invitation email couldn't be sent. Try again." }, 502);
+  }
+  return json(req, { success: true }, 201);
+}
+
+/** What the person is asked to accept, for the address it was sent to only. */
+async function preview(req: Request, supabase: Db, userId: string, token: string) {
+  const { data, error } = await supabase
+    .from('invitations').select('email, role, invited_by, expires_at')
+    .eq('token', token).eq('status', 'pending').gt('expires_at', new Date().toISOString()).maybeSingle();
+  if (error) throw error;
+  const problem = !data
+    ? 'not_found'
+    : (await emailOf(supabase, userId)).toLowerCase() !== data.email.toLowerCase()
+    ? 'other_email'
+    : null;
+  if (problem) return json(req, { error: NOT_JOINED[problem][0] }, NOT_JOINED[problem][1]);
+  return json(req, { inviter_email: await emailOf(supabase, data.invited_by), role: data.role });
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS(req) });
+  if (req.method === 'OPTIONS') return json(req, 'ok');
 
   let userId: string;
-  let token: string;
   try {
-    ({ userId, token } = await authFromRequest(req));
-  } catch (err: unknown) {
+    ({ userId } = await authFromRequest(req));
+  } catch (err) {
     const message = err instanceof Error ? err.message : 'Missing Authorization';
     return json(req, { error: message }, statusForAuthError(message));
   }
 
-  const supabase = sharedAdminClient();
-
   try {
-    // ─── GET: List team members, invitations, member project summaries ───
-    if (req.method === 'GET') {
-      const url = new URL(req.url);
-      const includeProjects = url.searchParams.get('include_projects') === 'true';
+    const supabase = adminClient();
+    if (req.method === 'GET') return json(req, await listTeam(supabase, userId));
 
-      // Read as the caller: the org_scope SELECT policies (migration
-      // 20260511180000) show the members and invitations of their own team.
-      const asCaller = userClient(token);
-      const { data: members, error: membersError } = await asCaller
-        .from('org_members')
-        .select('*')
-        .eq('status', 'active');
-
-      if (membersError) throw membersError;
-
-      const { data: invitations, error: invitationsError } = await asCaller
-        .from('invitations')
-        .select('*')
-        .eq('status', 'pending');
-      if (invitationsError) throw invitationsError;
-
-      const memberDetails = [];
-      for (const m of members || []) {
-        // Email resolution uses the auth admin API (no user-scope
-        // equivalent). Everything else uses the service-role client
-        // filtered by user_id.
-        const email = await lookupEmailById(m.user_id);
-
-        const { data: profile } = await supabase
-          .from('user_profiles')
-          .select('display_name, organization_name')
-          .eq('id', m.user_id)
-          .single();
-
-        let projectSummary = null;
-        if (includeProjects) {
-          const { data: projects } = await supabase
-            .from('projects')
-            .select('id, name, created_at, updated_at')
-            .eq('user_id', m.user_id)
-            .order('updated_at', { ascending: false });
-
-          const projectIds = (projects || []).map((p: { id: string }) => p.id);
-          let grantCounts: Record<string, number> = {};
-          if (projectIds.length > 0) {
-            const { data: grants } = await supabase
-              .from('tracked_grants')
-              .select('project_id')
-              .in('project_id', projectIds);
-            for (const g of grants || []) {
-              const pid = (g as { project_id: string }).project_id;
-              grantCounts[pid] = (grantCounts[pid] || 0) + 1;
-            }
-          }
-
-          projectSummary = {
-            total: (projects || []).length,
-            projects: (projects || []).slice(0, 5).map((p: { id: string; name: string; created_at: string; updated_at: string }) => ({
-              id: p.id,
-              name: p.name,
-              created_at: p.created_at,
-              updated_at: p.updated_at,
-              grant_count: grantCounts[p.id] || 0,
-            })),
-          };
-        }
-
-        memberDetails.push({
-          ...m,
-          email: email || 'unknown',
-          display_name: profile?.display_name || null,
-          organization_name: profile?.organization_name || null,
-          project_summary: projectSummary,
-        });
-      }
-
-      return json(req, { members: memberDetails, invitations });
-    }
-
-    // ─── POST: Send invitation ───────────────────────────────────────────
-    if (req.method === 'POST') {
-      const { email, role = 'editor', partner_org_name = null, partner_type = null } = await req.json();
-      if (!email) return json(req, { error: 'Email is required' }, 400);
-      if (!['admin', 'editor', 'viewer', 'partner'].includes(role)) {
-        return json(req, { error: 'Invalid role. Must be admin, editor, viewer, or partner.' }, 400);
-      }
-      // FM-IC-COL-002: partners cannot invite other members or escalate to admin.
-      // Only existing admins may invite anyone (enforced below); the role-cap
-      // check belongs at PUT-time as well.
-
-
-      // Only existing admins may send invites — gates the auth-admin
-      // email lookup below behind an authorised caller.
-      const callerIsAdmin = await isAdmin(supabase, userId);
-      if (!callerIsAdmin) {
-        return json(req, { error: 'Only admins can invite team members' }, 403);
-      }
-
-      const normalisedEmail = String(email).toLowerCase().trim();
-
-      const { data: existing } = await supabase
-        .from('invitations')
-        .select('id')
-        .eq('email', normalisedEmail)
-        .eq('invited_by', userId)
-        .eq('status', 'pending')
-        .limit(1);
-
-      if (existing && existing.length > 0) return json(req, { error: 'Already invited' }, 409);
-
-      // Replaces the previous `auth.admin.listUsers()` full-table walk
-      // (FM-2026-05-11-01b) with paginated, early-exit lookup.
-      const existingUser = await findAuthUserByEmail(normalisedEmail);
-
-      if (existingUser) {
-        const { data: existingMember } = await supabase
-          .from('org_members')
-          .select('id')
-          .eq('user_id', existingUser.id)
-          .eq('status', 'active')
-          .limit(1);
-        if (existingMember && existingMember.length > 0) {
-          return json(req, { error: 'This person is already a team member' }, 409);
-        }
-      }
-
-      const { data: invite, error } = await supabase
-        .from('invitations')
-        .insert({ email: normalisedEmail, role, invited_by: userId })
-        .select()
-        .single();
-
-      if (error) throw error;
-
-      if (existingUser) {
-        await supabase.from('org_members').upsert(
-          {
-            user_id: existingUser.id,
-            role,
-            invited_by: userId,
-            status: 'active',
-            ...(role === 'partner' ? { partner_org_name, partner_type } : {}),
-          },
-          { onConflict: 'user_id' },
-        );
-
-        await supabase
-          .from('invitations')
-          .update({ status: 'accepted', accepted_at: new Date().toISOString() })
-          .eq('id', invite.id);
-      }
-
-      return json(req, invite, 201);
-    }
-
-    // ─── PUT: Update member role or status ───────────────────────────────
-    if (req.method === 'PUT') {
-      const { member_id, role, action } = await req.json();
-      if (!member_id) return json(req, { error: 'member_id is required' }, 400);
-
-      const callerIsAdmin = await isAdmin(supabase, userId);
-      if (!callerIsAdmin) return json(req, { error: 'Only admins can manage team members' }, 403);
-
-      // Read as the caller, who sees only their own team
-      const { data: target, error: targetError } = await userClient(token)
-        .from('org_members')
-        .select('*')
-        .eq('id', member_id)
-        .neq('status', 'removed')
-        .maybeSingle();
-      if (targetError) throw targetError;
-
-      if (!target) return json(req, { error: 'Member not found' }, 404);
-
-      if (target.user_id === userId && role && role !== 'admin') {
-        return json(req, { error: 'You cannot change your own role. Ask another admin to do this.' }, 400);
-      }
-
-      if (action === 'remove') {
-        if (target.user_id === userId) {
-          return json(req, { error: 'You cannot remove yourself from the team' }, 400);
-        }
-        const { error } = await supabase
-          .from('org_members')
-          .update({ status: 'removed', updated_at: new Date().toISOString() })
-          .eq('id', member_id);
-        if (error) throw error;
-        return json(req, { success: true, message: 'Member removed' });
-      }
-
-      if (role) {
-        if (!['admin', 'editor', 'viewer', 'partner'].includes(role)) {
-          return json(req, { error: 'Invalid role' }, 400);
-        }
-        const { error } = await supabase
-          .from('org_members')
-          .update({ role, updated_at: new Date().toISOString() })
-          .eq('id', member_id);
-        if (error) throw error;
-        return json(req, { success: true, message: `Role updated to ${role}` });
-      }
-
-      return json(req, { error: 'No action specified' }, 400);
-    }
-
-    // ─── DELETE: Revoke invitation ───────────────────────────────────────
     if (req.method === 'DELETE') {
-      const url = new URL(req.url);
-      const inviteId = url.searchParams.get('id');
-      if (!inviteId) return json(req, { error: 'id required' }, 400);
+      const id = new URL(req.url).searchParams.get('id');
+      const me = await teamOf(supabase, userId);
+      if (!isAdmin(me.role)) return json(req, { error: 'Only the owner and admins can cancel invitations' }, 403);
+      const { data, error } = await supabase
+        .from('invitations').update({ status: 'revoked' })
+        .eq('id', id).eq('team_owner', me.owner).eq('status', 'pending').select('id');
+      if (error) throw error;
+      return data.length ? json(req, { success: true }) : json(req, { error: 'Invitation not found' }, 404);
+    }
 
-      await supabase
-        .from('invitations')
-        .update({ status: 'revoked' })
-        .eq('id', inviteId)
-        .eq('invited_by', userId);
-      return json(req, { success: true });
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') return json(req, { error: 'Invalid request' }, 400);
+
+    if (req.method === 'POST') {
+      const token = String(body.token ?? '');
+      if (body.action === 'preview') return await preview(req, supabase, userId, token);
+      if (body.action === 'accept') {
+        const { data, error } = await supabase.rpc('accept_team_invitation', { _token: token, _uid: userId });
+        if (error) throw error;
+        if (data === 'joined') return json(req, { success: true });
+        return json(req, { error: NOT_JOINED[data][0] }, NOT_JOINED[data][1]);
+      }
+      if (body.action === 'leave') {
+        const me = await teamOf(supabase, userId);
+        const { data, error } = await supabase.rpc('leave_team', { _uid: userId, _team: me.owner });
+        if (error) throw error;
+        return data ? json(req, { success: true }) : json(req, { error: 'You are not in a team' }, 409);
+      }
+      return await invite(req, supabase, userId, body);
+    }
+
+    if (req.method === 'PUT') {
+      const me = await teamOf(supabase, userId);
+      if (!isAdmin(me.role)) return json(req, { error: 'Only the owner and admins can manage the team' }, 403);
+      const member = body.member_id;
+      if (!member) return json(req, { error: 'member_id is required' }, 400);
+      if (member === userId) return json(req, { error: "You can't change your own place in the team" }, 400);
+
+      let result;
+      if (body.action === 'remove') {
+        result = await supabase.rpc('leave_team', { _uid: member, _team: me.owner });
+      } else if (body.access && typeof body.access === 'object' && !Array.isArray(body.access)) {
+        result = await supabase.rpc('set_partner_projects', { _uid: member, _team: me.owner, _access: body.access, _by: userId });
+      } else if (['admin', 'editor', 'viewer'].includes(body.role)) {
+        result = await supabase.rpc('change_team_role', { _uid: member, _team: me.owner, _role: body.role });
+      } else {
+        return json(req, { error: 'Nothing to change' }, 400);
+      }
+      if (result.error) throw result.error;
+      return result.data ? json(req, { success: true }) : json(req, { error: 'Member not found' }, 404);
     }
 
     return json(req, { error: 'Method not allowed' }, 405);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Internal error';
-    return json(req, { error: message }, 500);
+  } catch (err) {
+    console.error('team-invite error:', err);
+    return json(req, { error: 'Something went wrong. Try again.' }, 500);
   }
 });

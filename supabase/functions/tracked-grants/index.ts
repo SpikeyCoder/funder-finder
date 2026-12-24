@@ -5,6 +5,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { grantAccess, projectAccess } from "../_shared/project_access.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -148,11 +149,11 @@ Deno.serve(async (req: Request) => {
 
       if (grantId) {
         stage = 'get_one';
+        if (!await grantAccess(supabase, grantId, userId)) return errorResponse(req, 'Grant not found', 404);
         const { data: grant, error } = await supabase
           .from('tracked_grants')
           .select('*, pipeline_statuses(name, slug, color, is_terminal)')
           .eq('id', grantId)
-          .eq('user_id', userId)
           .single();
         if (error || !grant) return errorResponse(req, 'Grant not found', 404);
 
@@ -172,10 +173,14 @@ Deno.serve(async (req: Request) => {
       }
 
       stage = 'list';
+      // Without a project, the caller's own grants; a project's may be a teammate's
+      const access = projectId ? await projectAccess(supabase, projectId, userId) : null;
+      if (projectId && !access) return errorResponse(req, 'Project not found', 404);
+      const ownerId = access?.ownerId ?? userId;
       let query = supabase
         .from('tracked_grants')
         .select('*, pipeline_statuses(name, slug, color, is_terminal)')
-        .eq('user_id', userId);
+        .eq('user_id', ownerId);
       if (projectId) query = query.eq('project_id', projectId);
 
       const statuses = url.searchParams.get('statuses');
@@ -184,7 +189,7 @@ Deno.serve(async (req: Request) => {
         const { data: statusIds } = await supabase
           .from('pipeline_statuses')
           .select('id')
-          .eq('user_id', userId)
+          .eq('user_id', ownerId)
           .in('slug', statusSlugs);
         if (statusIds && statusIds.length > 0) {
           query = query.in('status_id', statusIds.map((s: { id: string }) => s.id));
@@ -238,7 +243,7 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      return jsonResponse(req, { grants: grants || [], total: count, page, per_page: perPage });
+      return jsonResponse(req, { grants: grants || [], total: count, page, per_page: perPage, can_edit: access?.canEdit ?? true });
     }
 
     if (req.method === 'POST') {
@@ -249,13 +254,13 @@ Deno.serve(async (req: Request) => {
         stage = 'post_import';
         const projectId = body.project_id;
         if (!projectId) return errorResponse(req, 'project_id required for import');
-        const { data: project } = await supabase.from('projects').select('user_id').eq('id', projectId).single();
-        if (!project || (project as any).user_id !== userId) return errorResponse(req, 'Project not found or not owned by user', 403);
+        const access = await projectAccess(supabase, projectId, userId);
+        if (!access?.canEdit) return errorResponse(req, "You can't edit this project", 403);
 
         const { data: userStatuses } = await supabase
           .from('pipeline_statuses')
           .select('id, name, slug')
-          .eq('user_id', userId)
+          .eq('user_id', access.ownerId)
           .order('sort_order');
         const defaultStatusId = (userStatuses as any[] | null)?.find((s) => s.slug === 'researching')?.id;
         if (!defaultStatusId) return errorResponse(req, 'Pipeline statuses not configured', 500);
@@ -275,7 +280,7 @@ Deno.serve(async (req: Request) => {
             }
             const { data, error } = await supabase.from('tracked_grants').insert({
               project_id: projectId,
-              user_id: userId,
+              user_id: access.ownerId,
               funder_name: row.funder_name || 'Unknown Funder',
               funder_ein: row.funder_ein || null,
               grant_title: row.grant_title || null,
@@ -316,8 +321,8 @@ Deno.serve(async (req: Request) => {
       stage = 'post_create';
       const { project_id, funder_ein, funder_name, grant_title, status_slug, amount, deadline, grant_url, notes, source, is_external } = body;
       if (!project_id || !funder_name) return errorResponse(req, 'project_id and funder_name are required');
-      const { data: project } = await supabase.from('projects').select('user_id').eq('id', project_id).single();
-      if (!project || (project as any).user_id !== userId) return errorResponse(req, 'Project not found or not owned by user', 403);
+      const access = await projectAccess(supabase, project_id, userId);
+      if (!access?.canEdit) return errorResponse(req, "You can't edit this project", 403);
 
       let statusId: string | undefined;
       if (body.status_id) {
@@ -325,7 +330,7 @@ Deno.serve(async (req: Request) => {
           .from('pipeline_statuses')
           .select('id')
           .eq('id', body.status_id)
-          .eq('user_id', userId)
+          .eq('user_id', access.ownerId)
           .maybeSingle();
         if (statusError) return errorResponse(req, statusError.message, 500, { stage });
         if (!status) return errorResponse(req, 'Status not found');
@@ -335,7 +340,7 @@ Deno.serve(async (req: Request) => {
         const { data: status } = await supabase
           .from('pipeline_statuses')
           .select('id')
-          .eq('user_id', userId)
+          .eq('user_id', access.ownerId)
           .eq('slug', slug)
           .single();
         statusId = (status as { id: string } | null)?.id;
@@ -344,7 +349,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: grant, error } = await supabase.from('tracked_grants').insert({
         project_id,
-        user_id: userId,
+        user_id: access.ownerId,
         funder_ein: funder_ein || null,
         funder_name,
         grant_title: grant_title || null,
@@ -376,6 +381,9 @@ Deno.serve(async (req: Request) => {
       const body = await req.json();
       const grantId = body.id || url.searchParams.get('grant_id');
       if (!grantId) return errorResponse(req, 'Grant ID required');
+      const access = await grantAccess(supabase, grantId, userId);
+      if (!access) return errorResponse(req, 'Grant not found', 404);
+      if (!access.canEdit) return errorResponse(req, "You can't edit this project", 403);
       const updates: any = {};
       if (body.funder_name !== undefined) updates.funder_name = body.funder_name;
       if (body.grant_title !== undefined) updates.grant_title = body.grant_title;
@@ -390,7 +398,7 @@ Deno.serve(async (req: Request) => {
           .from('pipeline_statuses')
           .select('id')
           .eq('id', body.status_id)
-          .eq('user_id', userId)
+          .eq('user_id', access.ownerId)
           .maybeSingle();
         if (statusError) return errorResponse(req, statusError.message, 500, { stage });
         if (!status) return errorResponse(req, 'Status not found');
@@ -399,7 +407,7 @@ Deno.serve(async (req: Request) => {
         const { data: status } = await supabase
           .from('pipeline_statuses')
           .select('id')
-          .eq('user_id', userId)
+          .eq('user_id', access.ownerId)
           .eq('slug', body.status_slug)
           .single();
         if (status) updates.status_id = (status as { id: string }).id;
@@ -408,7 +416,7 @@ Deno.serve(async (req: Request) => {
         .from('tracked_grants')
         .update(updates)
         .eq('id', grantId)
-        .eq('user_id', userId)
+        .eq('project_id', access.projectId)
         .select('*, pipeline_statuses(name, slug, color, is_terminal)')
         .single();
       if (error) return errorResponse(req, error.message, 500, { stage, details: error });
@@ -420,11 +428,14 @@ Deno.serve(async (req: Request) => {
       stage = 'delete';
       const grantId = url.searchParams.get('grant_id');
       if (!grantId) return errorResponse(req, 'Grant ID required');
+      const access = await grantAccess(supabase, grantId, userId);
+      if (!access) return errorResponse(req, 'Grant not found', 404);
+      if (!access.canEdit) return errorResponse(req, "You can't edit this project", 403);
       const { error } = await supabase
         .from('tracked_grants')
         .delete()
         .eq('id', grantId)
-        .eq('user_id', userId);
+        .eq('project_id', access.projectId);
       if (error) return errorResponse(req, error.message, 500, { stage, details: error });
       return jsonResponse(req, { success: true });
     }

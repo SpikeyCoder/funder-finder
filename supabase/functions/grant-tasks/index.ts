@@ -1,10 +1,11 @@
 // Phase 3B: Task Management CRUD Edge Function.
 // Auth: see _shared/auth.ts. Reads run as the caller; writes use the
-// service-role client filtered by user_id.
+// service-role client once the caller's access to the project is checked.
 
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { isEmailAddress } from "../_shared/email_text.ts";
+import { grantAccess, projectAccess } from "../_shared/project_access.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -29,6 +30,14 @@ function taskProblem(title: unknown, assigneeEmail: unknown): string | null {
   }
   if (assigneeEmail && !isEmailAddress(assigneeEmail)) return 'Assign the task to one email address';
   return null;
+}
+
+// The account behind an assignee's address, when it can see the project
+async function assigneeId(supabase: any, projectId: string, email: unknown): Promise<string | null> {
+  if (!email) return null;
+  const { data, error } = await supabase.rpc('project_member_by_email', { _project: projectId, _email: email });
+  if (error) throw error;
+  return data;
 }
 
 Deno.serve(async (req: Request) => {
@@ -80,29 +89,16 @@ Deno.serve(async (req: Request) => {
       if (!tracked_grant_id || !title) return errorResponse(req, 'tracked_grant_id and title are required');
       const problem = taskProblem(title, assignee_email);
       if (problem) return errorResponse(req, problem);
-      const { data: grant } = await supabase
-        .from('tracked_grants')
-        .select('user_id, project_id')
-        .eq('id', tracked_grant_id)
-        .single();
-      if (!grant || (grant as any).user_id !== userId) return errorResponse(req, 'Grant not found or not owned by user', 403);
-      let assigneeUserId: string | null = null;
-      if (assignee_email) {
-        const { data: assigneeUser } = await supabase
-          .from('user_profiles')
-          .select('user_id')
-          .eq('email', assignee_email)
-          .single();
-        if (assigneeUser) assigneeUserId = (assigneeUser as any).user_id;
-      }
+      const access = await grantAccess(supabase, tracked_grant_id, userId);
+      if (!access?.canEdit) return errorResponse(req, "You can't edit this project", 403);
       const { data: task, error } = await supabase.from('tasks').insert({
         tracked_grant_id,
-        project_id: (grant as any).project_id,
-        user_id: userId,
+        project_id: access.projectId,
+        user_id: access.ownerId,
         title,
         description: description || null,
         assignee_email: assignee_email || null,
-        assignee_user_id: assigneeUserId,
+        assignee_user_id: await assigneeId(supabase, access.projectId, assignee_email),
         due_date: due_date || null,
         status: 'todo',
       }).select().single();
@@ -116,21 +112,21 @@ Deno.serve(async (req: Request) => {
       if (!taskId) return errorResponse(req, 'Task ID required');
       const problem = taskProblem(body.title, body.assignee_email);
       if (problem) return errorResponse(req, problem);
+      const { data: existing, error: existingError } = await supabase
+        .from('tasks').select('project_id, assignee_user_id').eq('id', taskId).maybeSingle();
+      if (existingError) return errorResponse(req, existingError.message, 500);
+      const access = existing && await projectAccess(supabase, existing.project_id, userId);
+      if (!access) return errorResponse(req, 'Task not found', 404);
+      // Someone who only views the project can still finish a task assigned to them
+      if (!access.canEdit && (existing.assignee_user_id !== userId || Object.keys(body).some((k) => k !== 'id' && k !== 'status'))) {
+        return errorResponse(req, "You can't edit this project", 403);
+      }
       const updates: any = {};
       if (body.title !== undefined) updates.title = body.title;
       if (body.description !== undefined) updates.description = body.description;
       if (body.assignee_email !== undefined) {
         updates.assignee_email = body.assignee_email || null;
-        if (body.assignee_email) {
-          const { data: assigneeUser } = await supabase
-            .from('user_profiles')
-            .select('user_id')
-            .eq('email', body.assignee_email)
-            .single();
-          updates.assignee_user_id = (assigneeUser as any)?.user_id || null;
-        } else {
-          updates.assignee_user_id = null;
-        }
+        updates.assignee_user_id = await assigneeId(supabase, access.projectId, body.assignee_email);
       }
       if (body.due_date !== undefined) updates.due_date = body.due_date || null;
       if (body.status !== undefined) updates.status = body.status;
@@ -138,7 +134,6 @@ Deno.serve(async (req: Request) => {
         .from('tasks')
         .update(updates)
         .eq('id', taskId)
-        .or(`user_id.eq.${userId},assignee_user_id.eq.${userId}`)
         .select()
         .single();
       if (error) return errorResponse(req, error.message, 500);
@@ -149,7 +144,13 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'DELETE') {
       const taskId = url.searchParams.get('task_id');
       if (!taskId) return errorResponse(req, 'Task ID required');
-      const { error } = await supabase.from('tasks').delete().eq('id', taskId).eq('user_id', userId);
+      const { data: existing, error: existingError } = await supabase
+        .from('tasks').select('project_id').eq('id', taskId).maybeSingle();
+      if (existingError) return errorResponse(req, existingError.message, 500);
+      const access = existing && await projectAccess(supabase, existing.project_id, userId);
+      if (!access) return errorResponse(req, 'Task not found', 404);
+      if (!access.canEdit) return errorResponse(req, "You can't edit this project", 403);
+      const { error } = await supabase.from('tasks').delete().eq('id', taskId);
       if (error) return errorResponse(req, error.message, 500);
       return jsonResponse(req, { success: true });
     }

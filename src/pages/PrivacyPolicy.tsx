@@ -14,7 +14,7 @@ export default function PrivacyPolicy() {
 
       <main id="main-content" className="px-6 pt-24 pb-20 max-w-3xl mx-auto">
         <h1 className="text-4xl font-bold tracking-tight mb-2">Privacy Policy</h1>
-        <p className="text-sm text-gray-400 mb-10">Last updated: December 23, 2026</p>
+        <p className="text-sm text-gray-400 mb-10">Last updated: December 24, 2026</p>
 
         <div className="space-y-8 text-gray-300 leading-relaxed text-[15px]">
           <section>
@@ -63,6 +63,13 @@ export default function PrivacyPolicy() {
               We do not sell, rent, or share your personal data with third parties for marketing
               purposes.
             </p>
+            <p className="mt-3">
+              If you start or join a team, until you leave, its members can see your email address,
+              profile, projects, grants, and tasks, and the owner and admins can open your projects
+              to the team&rsquo;s external partners. If you join as an external partner, the team can see your
+              email address and profile, but not your projects. If you invite someone, we email them
+              your address and the invitation.
+            </p>
           </section>
 
           <section>
@@ -100,7 +107,7 @@ export default function PrivacyPolicy() {
               <li>Supabase — database, authentication, and storage</li>
               <li>Vercel — hosting and content delivery</li>
               <li>OpenAI / Anthropic — AI-powered funder matching and grant writing</li>
-              <li>Mailgun — reminder and alert emails, which you can turn off in Settings</li>
+              <li>Mailgun — reminder and alert emails, which you can turn off in Settings, and team invitations</li>
               <li>
                 Tavily — web searches for facts to use in your drafts, made from your mission or
                 your project&rsquo;s description or name, the grant&rsquo;s title, your
