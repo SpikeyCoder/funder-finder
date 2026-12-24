@@ -82,7 +82,7 @@ export default function Results() {
     : [];
 
   // Restore cached results on back-navigation so the page doesn't re-fetch
-  const RESULTS_CACHE_KEY = 'ff_results_cache_v2';
+  const RESULTS_CACHE_KEY = 'ff_results_cache_v3';
   const cachedResultsOnMount = (() => {
     try {
       const raw = safeSession.getItem(RESULTS_CACHE_KEY);
