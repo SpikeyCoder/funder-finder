@@ -70,6 +70,7 @@ export interface UploadedGrantFile {
   path: string;      // Supabase Storage path
   size: number;
   type: string;       // MIME type
+  uploadedAt: number; // ms since the epoch
 }
 
 export interface OrgDetails {

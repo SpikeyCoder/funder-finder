@@ -24,6 +24,8 @@ const ACCEPTED_TYPES = [
   'text/plain',
 ];
 const MAX_FILES = 3;
+// purge-grant-uploads deletes uploads after 24 hours, even with the page open
+const UPLOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 
 const FILE_TYPE_LABELS: Record<string, string> = {
@@ -207,6 +209,9 @@ export default function GrantWriter() {
   // ── Upload state ────────────────────────────────────────────────────────
 
   const [uploadedFiles, setUploadedFiles] = useState<UploadedGrantFile[]>([]);
+  const uploadedPaths = useRef<string[]>([]);
+  const leftPage = useRef(false);
+  const uploadsInProgress = useRef(0);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -265,17 +270,14 @@ export default function GrantWriter() {
         setUploadError('Sign in to upload past grants.');
         return;
       }
-      if (uploadedFiles.length >= MAX_FILES) {
-        setUploadError(`Maximum ${MAX_FILES} files allowed.`);
-        return;
-      }
-
       setUploadError(null);
+      uploadsInProgress.current += 1;
       setUploading(true);
 
       try {
         const ext = file.name.split('.').pop() || 'txt';
         const storagePath = `${sessionId.current}/${crypto.randomUUID()}.${ext}`;
+        const uploadedAt = Date.now();
 
         const { error: uploadErr } = await supabase.storage
           .from('grant-uploads')
@@ -286,6 +288,12 @@ export default function GrantWriter() {
 
         if (uploadErr) throw uploadErr;
 
+        // The user left while it was uploading
+        if (leftPage.current) {
+          await supabase.storage.from('grant-uploads').remove([storagePath]);
+          return;
+        }
+
         setUploadedFiles((prev) => [
           ...prev,
           {
@@ -293,6 +301,7 @@ export default function GrantWriter() {
             path: storagePath,
             size: file.size,
             type: file.type,
+            uploadedAt,
           },
         ]);
       } catch (err) {
@@ -300,11 +309,24 @@ export default function GrantWriter() {
           err instanceof Error ? err.message : 'Upload failed',
         );
       } finally {
-        setUploading(false);
+        uploadsInProgress.current -= 1;
+        setUploading(uploadsInProgress.current > 0);
       }
     },
-    [uploadedFiles, user],
+    [user],
   );
+
+  // Drops uploads past their lifetime, deleting any the hourly job hasn't yet;
+  // returns the rest.
+  const dropExpiredUploads = () => {
+    const current = uploadedFiles.filter((f) => Date.now() - f.uploadedAt < UPLOAD_LIFETIME_MS);
+    if (current.length < uploadedFiles.length) {
+      const expired = uploadedFiles.filter((f) => !current.includes(f)).map((f) => f.path);
+      supabase.storage.from('grant-uploads').remove(expired).catch(() => {});
+      setUploadedFiles((prev) => prev.filter((f) => !expired.includes(f.path)));
+    }
+    return current;
+  };
 
   const uploadFiles = (files: File[]) => {
     if (!user) {
@@ -316,7 +338,9 @@ export default function GrantWriter() {
     if (typed.length < files.length) problems.push('Unsupported file type. Please use PDF, DOCX, or TXT.');
     const valid = typed.filter((f) => f.size <= MAX_FILE_SIZE);
     if (valid.length < typed.length) problems.push('File too large (max 10 MB).');
-    const room = Math.max(0, MAX_FILES - uploadedFiles.length);
+    const current = dropExpiredUploads();
+    if (current.length < uploadedFiles.length) problems.push('Files you uploaded over a day ago expired and were removed.');
+    const room = Math.max(0, MAX_FILES - current.length - uploadsInProgress.current);
     if (valid.length > room) problems.push(`Maximum ${MAX_FILES} files allowed. Extra files were not uploaded.`);
 
     for (const f of valid.slice(0, room)) uploadFile(f);
@@ -342,20 +366,33 @@ export default function GrantWriter() {
     setUploadedFiles((prev) => prev.filter((f) => f.path !== path));
   };
 
-  // Cleanup uploaded files on unmount
+  // Delete the uploads when the user leaves the page. The hourly
+  // purge-grant-uploads job deletes what this misses, such as a closed or
+  // reloaded tab.
   useEffect(() => {
+    uploadedPaths.current = uploadedFiles.map((f) => f.path);
+  }, [uploadedFiles]);
+
+  useEffect(() => {
+    leftPage.current = false;
     return () => {
-      if (uploadedFiles.length > 0) {
-        const paths = uploadedFiles.map((f) => f.path);
-        supabase.storage.from('grant-uploads').remove(paths).catch(() => {});
+      leftPage.current = true;
+      if (uploadedPaths.current.length > 0) {
+        supabase.storage.from('grant-uploads').remove(uploadedPaths.current).catch(() => {});
       }
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // ── Generate ────────────────────────────────────────────────────────────
 
   const generate = async () => {
     if (!funder || !mission.trim() || phase === 'generating' || phase === 'analyzing' || phase === 'researching') return;
+
+    const expired = uploadedFiles.length - dropExpiredUploads().length;
+    if (expired > 0) {
+      setError(`${expired} of your uploaded files expired after a day. Upload again, or generate without ${expired === 1 ? 'it' : 'them'}.`);
+      return;
+    }
 
     if (profileReady) profileAppliedRef.current = true;
 
@@ -652,8 +689,8 @@ export default function GrantWriter() {
                   <p className="text-xs text-gray-400 mb-3">
                     Upload 1–3 past successful grant proposals. The AI will
                     analyze your writing style, tone, and structure to match it
-                    in the new draft. Files are used for this session only and
-                    automatically deleted.
+                    in the new draft. Files are deleted within about a day,
+                    and usually as soon as you move to another page.
                   </p>
 
                   {/* Uploads belong to the signed-in user's account */}
