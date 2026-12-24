@@ -12,6 +12,7 @@ const MAILGUN_DOMAIN = Deno.env.get('MAILGUN_DOMAIN') || 'mg.fundermatch.org';
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
+import { escapeHtml, htmlPayload, subjectLine } from "../_shared/email_text.ts";
 
 const CORS_HEADERS_OPTS = { methods: "POST, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -23,16 +24,6 @@ function jsonResponse(req: Request, data: unknown, status = 200) {
     status,
     headers: { ...CORS_HEADERS(req), 'Content-Type': 'application/json' },
   });
-}
-
-function escapeHtml(input: unknown): string {
-  if (input == null) return '';
-  return String(input)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 // FM-2026-06-17-04: defense-in-depth cron-only auth gate. This endpoint is
@@ -138,7 +129,7 @@ async function scheduleDeadlineReminders(supabase: any): Promise<number> {
         .select('id')
         .eq('user_id', pref.user_id)
         .eq('type', 'deadline_reminder')
-        .containedBy('payload', { grant_id: grant.id, days_until: daysUntil })
+        .contains('payload', { grant_id: grant.id, deadline: grant.deadline, days_until: daysUntil })
         .limit(1);
 
       if (existing && existing.length > 0) continue;
@@ -309,7 +300,7 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
         .select('id')
         .eq('user_id', pref.user_id)
         .eq('type', 'task_reminder')
-        .containedBy('payload', { task_id: task.id, days_until: daysUntil })
+        .contains('payload', { task_id: task.id, due_date: task.due_date, days_until: daysUntil })
         .limit(1);
 
       if (existing && existing.length > 0) continue;
@@ -381,6 +372,7 @@ async function sendEmail(notification: any): Promise<void> {
   }
 
   const { type, email, payload } = notification;
+  const safe = htmlPayload(payload);
   let subject = '';
   let htmlContent = '';
 
@@ -389,9 +381,9 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] ${payload.funder_name} deadline in ${payload.days_until} day${payload.days_until !== 1 ? 's' : ''}`;
       htmlContent = `
         <h2>Grant Deadline Reminder</h2>
-        <p><strong>${payload.grant_name || payload.funder_name}</strong></p>
-        <p>Deadline: <strong>${payload.deadline}</strong> (${payload.days_until} day${payload.days_until !== 1 ? 's' : ''} away)</p>
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.grant_name || safe.funder_name}</strong></p>
+        <p>Deadline: <strong>${safe.deadline}</strong> (${safe.days_until} day${safe.days_until !== 1 ? 's' : ''} away)</p>
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -399,10 +391,10 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] Task due ${payload.days_until === 0 ? 'today' : payload.days_until === 1 ? 'tomorrow' : `in ${payload.days_until} days`}: ${payload.task_title}`;
       htmlContent = `
         <h2>Task Due Date Reminder</h2>
-        <p><strong>${payload.task_title}</strong></p>
-        ${payload.grant_name ? `<p>Grant: ${payload.grant_name}</p>` : ''}
-        <p>Due: <strong>${payload.due_date}</strong></p>
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.task_title}</strong></p>
+        ${safe.grant_name ? `<p>Grant: ${safe.grant_name}</p>` : ''}
+        <p>Due: <strong>${safe.due_date}</strong></p>
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -410,10 +402,10 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] Task assigned: ${payload.task_title}`;
       htmlContent = `
         <h2>New Task Assigned</h2>
-        <p><strong>${payload.task_title}</strong></p>
-        ${payload.grant_name ? `<p>Grant: ${payload.grant_name}</p>` : ''}
-        ${payload.due_date ? `<p>Due: ${payload.due_date}</p>` : ''}
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.task_title}</strong></p>
+        ${safe.grant_name ? `<p>Grant: ${safe.grant_name}</p>` : ''}
+        ${safe.due_date ? `<p>Due: ${safe.due_date}</p>` : ''}
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -459,7 +451,7 @@ async function sendEmail(notification: any): Promise<void> {
               : `<span>${daysUntilNew} day${daysUntilNew === 1 ? '' : 's'} away</span>`)
         : '—';
       const confidenceLine = payload.confidence
-        ? `<p style="color:#6b7280;font-size:12px;margin:4px 0 0;">Auto-detected with <strong>${payload.confidence}</strong> confidence${payload.source_url ? ` from <a href="${payload.source_url}" style="color:#2563eb;">the funder's page</a>` : ''}.${payload.sync_note ? ` <em>${escapeHtml(payload.sync_note)}</em>` : ''}</p>`
+        ? `<p style="color:#6b7280;font-size:12px;margin:4px 0 0;">Auto-detected with <strong>${safe.confidence}</strong> confidence${/^https?:/i.test(payload.source_url || '') ? ` from <a href="${safe.source_url}" style="color:#2563eb;">the funder's page</a>` : ''}.${payload.sync_note ? ` <em>${escapeHtml(payload.sync_note)}</em>` : ''}</p>`
         : '';
       const nextSteps = diffDays !== null && diffDays < 0
         ? `<ul style="margin:8px 0 0;padding-left:18px;color:#111827;">
@@ -512,7 +504,7 @@ async function sendEmail(notification: any): Promise<void> {
             <p style="margin:14px 0 4px;font-weight:600;font-size:14px;">Suggested next steps</p>
             ${nextSteps}
             <p style="margin:18px 0 0;">
-              <a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;font-weight:600;">Review in FunderMatch</a>
+              <a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;font-weight:600;">Review in FunderMatch</a>
             </p>
             ${confidenceLine}
           </div>
@@ -556,7 +548,7 @@ async function sendEmail(notification: any): Promise<void> {
             <table role="presentation" style="border-collapse:collapse;width:100%;font-size:14px;">${rows}</table>
             ${overflow > 0 ? `<p style="margin:12px 0 0;color:#6b7280;font-size:13px;">+ ${overflow} more new match${overflow === 1 ? '' : 'es'} in your project.</p>` : ''}
             <p style="margin:18px 0 0;">
-              <a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;font-weight:600;">View matches in FunderMatch</a>
+              <a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;font-weight:600;">View matches in FunderMatch</a>
             </p>
           </div>
           <p style="color:#6b7280;font-size:12px;margin:14px 0 0;text-align:center;">
@@ -577,7 +569,7 @@ async function sendEmail(notification: any): Promise<void> {
   const formData = new FormData();
   formData.append('from', 'FunderMatch <notifications@' + MAILGUN_DOMAIN + '>');
   formData.append('to', email);
-  formData.append('subject', subject);
+  formData.append('subject', subjectLine(subject));
   formData.append('html', htmlContent);
 
   const response = await fetch(

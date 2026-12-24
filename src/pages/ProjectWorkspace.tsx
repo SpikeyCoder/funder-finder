@@ -200,6 +200,7 @@ export default function ProjectWorkspace() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDueDate, setNewTaskDueDate] = useState('');
   const [newTaskAssignee, setNewTaskAssignee] = useState('');
+  const [newTaskError, setNewTaskError] = useState('');
 
   // Compliance
   const [complianceItems, setComplianceItems] = useState<ComplianceRequirement[]>([]);
@@ -697,6 +698,7 @@ export default function ProjectWorkspace() {
   // Add task to grant
   const handleAddTask = async () => {
     if (!newTaskTitle.trim() || !selectedGrant) return;
+    setNewTaskError('');
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(GRANT_TASKS_URL, {
@@ -716,9 +718,13 @@ export default function ProjectWorkspace() {
         setNewTaskTitle('');
         setNewTaskDueDate('');
         setNewTaskAssignee('');
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setNewTaskError(data?.error || 'Failed to add the task.');
       }
     } catch (err) {
       console.error('Error adding task:', err);
+      setNewTaskError('Failed to add the task.');
     }
   };
 
@@ -2191,6 +2197,7 @@ export default function ProjectWorkspace() {
                         placeholder="Assignee (optional)"
                         className="bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1" />
                     </div>
+                    {newTaskError && <p role="alert" className="text-xs text-red-400">{newTaskError}</p>}
                   </div>
                 </div>
                 </div>

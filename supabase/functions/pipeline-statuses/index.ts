@@ -152,6 +152,14 @@ Deno.serve(async (req: Request) => {
         reassignTo = (defaultStatus as any)?.id;
       }
       if (reassignTo) {
+        const { data: target, error: targetError } = await supabase
+          .from('pipeline_statuses')
+          .select('id')
+          .eq('id', reassignTo)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (targetError) return errorResponse(req, targetError.message, 500);
+        if (!target) return errorResponse(req, 'Status not found', 404);
         await supabase
           .from('tracked_grants')
           .update({ status_id: reassignTo })
