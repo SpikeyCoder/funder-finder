@@ -4,6 +4,7 @@ import { X, ArrowRight, Trophy, Minus } from 'lucide-react';
 import { RecipientProfile, PeerEntry } from '../types';
 import { fetchRecipientProfile } from '../utils/matching';
 import { fmtDollar } from './InsightCharts';
+import { nteeLabel } from '../lib/nteeCategories';
 
 /**
  * FM-IC-PEER-001 — Head-to-head peer comparison.
@@ -19,42 +20,6 @@ import { fmtDollar } from './InsightCharts';
  * No backend changes are required: it reuses fetchRecipientProfile, the same
  * edge function the org profile page already calls.
  */
-
-// IRS NTEE major-group letter → plain-language label. Mirrors the mapping in
-// FilterPanel so focus areas read the same way across the app.
-const NTEE_LABELS: Record<string, string> = {
-  A: 'Arts, Culture & Humanities',
-  B: 'Education',
-  C: 'Environment',
-  D: 'Animal Related',
-  E: 'Health',
-  F: 'Mental Health',
-  G: 'Disease & Medical Disciplines',
-  H: 'Medical Research',
-  I: 'Crime & Law Enforcement',
-  J: 'Employment',
-  K: 'Food, Agriculture & Nutrition',
-  L: 'Housing & Shelter',
-  M: 'Public Safety & Disaster Prep',
-  N: 'Recreation & Sports',
-  O: 'Youth Development',
-  P: 'Human Services',
-  Q: 'International Affairs',
-  R: 'Civil Rights & Social Action',
-  S: 'Community Improvement',
-  T: 'Philanthropy & Voluntarism',
-  U: 'Science & Technology',
-  V: 'Social Sciences',
-  W: 'Public & Societal Benefit',
-  X: 'Religion Related',
-  Y: 'Mutual Benefit',
-  Z: 'Unknown',
-};
-
-function nteeLabel(code: string): string {
-  if (!code) return '—';
-  return NTEE_LABELS[code[0].toUpperCase()] || code;
-}
 
 function decodeName(name: string): string {
   return (name || '')
@@ -132,8 +97,8 @@ function buildRows(a: RecipientProfile, b: RecipientProfile): MetricRow[] {
     },
     {
       label: 'Focus Areas',
-      left: (a.ntee_codes || []).map(nteeLabel).filter(Boolean).join(', ') || '—',
-      right: (b.ntee_codes || []).map(nteeLabel).filter(Boolean).join(', ') || '—',
+      left: (a.ntee_codes || []).filter(Boolean).map(nteeLabel).join(', ') || '—',
+      right: (b.ntee_codes || []).filter(Boolean).map(nteeLabel).join(', ') || '—',
     },
   ];
 }

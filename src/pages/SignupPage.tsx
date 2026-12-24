@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { BUDGET_RANGES } from '../lib/budgetRanges';
 import NavBar from '../components/NavBar';
 import { safeSession } from '../lib/safeStorage';
+import { NTEE_CATEGORIES } from '../lib/nteeCategories';
 
 const US_STATES = [
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
@@ -13,21 +14,6 @@ const US_STATES = [
   'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
   'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
   'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY', 'DC'
-];
-
-const NTEE_CATEGORIES = [
-  { code: 'A', label: 'Arts, Culture & Humanities' },
-  { code: 'B', label: 'Education & Research' },
-  { code: 'C', label: 'Environment & Animals' },
-  { code: 'D', label: 'Health Care' },
-  { code: 'E', label: 'Mental Health & Crisis Intervention' },
-  { code: 'F', label: 'Voluntary Health Associations' },
-  { code: 'G', label: 'Human Services' },
-  { code: 'H', label: 'International, Foreign Affairs & Development' },
-  { code: 'I', label: 'Public, Societal Benefit' },
-  { code: 'J', label: 'Religion Related, Spiritual Development' },
-  { code: 'K', label: 'Mutual & Membership Benefit' },
-  { code: 'L', label: 'Unknown' },
 ];
 
 type SignupStep = 'account' | 'profile' | 'review';

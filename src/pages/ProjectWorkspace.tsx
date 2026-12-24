@@ -13,6 +13,7 @@ import { plainDraft } from '../lib/draftText';
 import { friendlyError } from '../lib/friendlyErrors';
 import type { PipelineStatus, TrackedGrant, GrantTask, ComplianceRequirement, ComplianceDeliverable, ComplianceAttachment } from '../types';
 import { SUPABASE_URL } from '../lib/supabaseProject';
+import { NTEE_CATEGORIES, nteeLabel, projectMission } from '../lib/nteeCategories';
 
 const MATCH_FUNDERS_URL = `${SUPABASE_URL}/functions/v1/match-funders`;
 const SUGGEST_PEERS_URL = `${SUPABASE_URL}/functions/v1/suggest-peers`;
@@ -63,35 +64,6 @@ interface ProjectMatch {
   gives_to_peers: boolean;
   computed_at: string;
 }
-
-const NTEE_CATEGORIES = [
-  { code: 'A', label: 'Arts, Culture & Humanities' },
-  { code: 'B', label: 'Education' },
-  { code: 'C', label: 'Environment' },
-  { code: 'D', label: 'Animal Related' },
-  { code: 'E', label: 'Health' },
-  { code: 'F', label: 'Mental Health / Crisis Intervention' },
-  { code: 'G', label: 'Disease, Disorders, Medical' },
-  { code: 'H', label: 'Medical Research' },
-  { code: 'I', label: 'Crime & Legal' },
-  { code: 'J', label: 'Employment' },
-  { code: 'K', label: 'Food, Agriculture & Nutrition' },
-  { code: 'L', label: 'Housing & Shelter' },
-  { code: 'M', label: 'Public Safety' },
-  { code: 'N', label: 'Recreation & Sports' },
-  { code: 'O', label: 'Youth Development' },
-  { code: 'P', label: 'Human Services' },
-  { code: 'Q', label: 'International' },
-  { code: 'R', label: 'Civil Rights' },
-  { code: 'S', label: 'Community Improvement' },
-  { code: 'T', label: 'Philanthropy & Grantmaking' },
-  { code: 'U', label: 'Science & Technology' },
-  { code: 'V', label: 'Social Science' },
-  { code: 'W', label: 'Public Policy' },
-  { code: 'X', label: 'Religion' },
-  { code: 'Y', label: 'Mutual Benefit' },
-  { code: 'Z', label: 'Unknown' },
-];
 
 const STATES = [
   'AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA',
@@ -472,16 +444,13 @@ export default function ProjectWorkspace() {
       setComputing(true); setMatchesLoading(true); setError(null);
       const headers = await getEdgeFunctionHeaders();
       const states = p.location_scope?.map(l => l.state) || [];
-      const keywords = p.keywords || [];
-      const fieldsOfWork = p.fields_of_work || [];
 
       const res = await fetch(MATCH_FUNDERS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
-          mission: p.description || p.name,
+          mission: projectMission({ name: p.name, description: p.description, fields: p.fields_of_work, keywords: p.keywords }),
           locationServed: states.join(', ') || undefined,
-          keywords: keywords.length > 0 ? keywords : fieldsOfWork.length > 0 ? fieldsOfWork : undefined,
           budgetBand: p.budget_min ? `${p.budget_min}-${p.budget_max || ''}` : undefined,
         }),
       });
@@ -1304,19 +1273,12 @@ export default function ProjectWorkspace() {
       setSaving(true);
       setError(null);
       const headers = await getEdgeFunctionHeaders();
-      const response = await fetch(PIPELINE_STATUSES_URL, {
-        method: 'DELETE',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ statusId })
-      });
+      const response = await fetch(`${PIPELINE_STATUSES_URL}?id=${statusId}`, { method: 'DELETE', headers });
       if (!response.ok) throw new Error('Failed to delete status');
 
-      // Reload pipeline statuses
-      const statusRes = await fetch(PIPELINE_STATUSES_URL, { headers });
-      if (statusRes.ok) {
-        const statuses = await statusRes.json();
-        setPipelineStatuses(statuses);
-      }
+      // Its grants moved to Researching, so reload them too
+      if (trackerStatusFilter === statusId) setTrackerStatusFilter('all');
+      await loadTrackerData();
     } catch (err) {
       console.error('Error deleting status:', err);
       setError('Failed to delete status');
@@ -1692,7 +1654,7 @@ export default function ProjectWorkspace() {
                               : <span className="text-gray-200 font-medium">{peer.name}</span>}</td>
                             <td className="px-3 sm:px-6 py-4 text-gray-400 text-sm">{peer.state || '—'}</td>
                             <td className="px-3 sm:px-6 py-4 text-gray-400 text-sm">
-                              {NTEE_CATEGORIES.find(c => peer.ntee_code?.startsWith(c.code))?.label || peer.ntee_code || '—'}
+                              {nteeLabel(peer.ntee_code || '—')}
                             </td>
                             <td className="px-3 sm:px-6 py-4 text-right text-gray-300 text-sm">{peer.shared_funders ?? '—'}</td>
                           </tr>

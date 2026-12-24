@@ -21,6 +21,7 @@ import {
   ArrowUp, Loader, Sparkles, Check, Edit3, ArrowLeft,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { projectMission } from '../lib/nteeCategories';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
 import { showDay } from '../lib/day';
@@ -348,9 +349,8 @@ export default function ConversationalProjectSetup() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({
-            mission: draft.mission || draft.name || '',
+            mission: projectMission({ name: draft.name || '', description: draft.mission, keywords: draft.tags }),
             locationServed: draft.geographic_scope || undefined,
-            keywords: draft.tags.length > 0 ? draft.tags : undefined,
             budgetBand: draft.funding_target ? `${draft.funding_target}-${draft.funding_target}` : undefined,
           }),
         });
