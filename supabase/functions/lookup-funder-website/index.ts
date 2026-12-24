@@ -1,6 +1,6 @@
 import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
 import { sanitiseError } from '../_shared/errors.ts';
-import { authFromRequest } from '../_shared/auth.ts';
+import { authFromRequest, statusForAuthError } from '../_shared/auth.ts';
 import { ipRateLimit } from '../_shared/rate_limit.ts';
 
 /**
@@ -226,9 +226,10 @@ Deno.serve(async (req) => {
   try {
     await authFromRequest(req);
   } catch (e: any) {
+    const status = statusForAuthError(String(e?.message));
     return new Response(
-      JSON.stringify({ error: 'Unauthorized' }),
-      { status: 401, headers: { ...headers, 'Content-Type': 'application/json' } },
+      JSON.stringify({ error: status === 401 ? 'Unauthorized' : e.message }),
+      { status, headers: { ...headers, 'Content-Type': 'application/json' } },
     );
   }
 

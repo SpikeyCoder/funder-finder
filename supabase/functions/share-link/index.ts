@@ -84,8 +84,10 @@ Deno.serve(async (req: Request) => {
   try {
     const auth = await authFromRequest(req);
     userId = auth.userId;
-  } catch {
-    return json(req, { error: 'Unauthorized' }, 401);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    const status = statusForAuthError(message);
+    return json(req, { error: status === 401 ? 'Unauthorized' : message }, status);
   }
   const supabase = adminClient();
 

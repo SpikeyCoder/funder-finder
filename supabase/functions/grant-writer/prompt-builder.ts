@@ -86,6 +86,10 @@ Mirror this style closely — the organization's voice should be recognizable in
   return system;
 }
 
+// No tag can open or close inside a value; a less-than sign before a figure stays
+const value = (text: string) => text.replace(/<(?!\s*[\d$=])/g, '‹');
+const block = (tag: string, body: string) => `<${tag}>\n${value(body)}\n</${tag}>`;
+
 // ── User message ────────────────────────────────────────────────────────────
 
 function buildUserMessage(
@@ -97,21 +101,18 @@ function buildUserMessage(
   const parts: string[] = [];
 
   // Funder context
-  parts.push(`<FUNDER_CONTEXT>
-Funder: ${funder.name}
+  parts.push(block('FUNDER_CONTEXT', `Funder: ${funder.name}
 Type: ${funder.type}
 Location: ${[funder.city, funder.state].filter(Boolean).join(', ') || 'N/A'}
 Focus Areas: ${funder.focus_areas?.join(', ') || 'General'}
 Grant Range: ${formatCurrency(funder.grant_range_min)} – ${formatCurrency(funder.grant_range_max)}
 Total Annual Giving: ${formatCurrency(funder.total_giving)}
 Description: ${funder.description || 'Not available'}
-Website: ${funder.website || 'N/A'}
-</FUNDER_CONTEXT>`);
+Website: ${funder.website || 'N/A'}`));
 
   // Research context
   if (research && (research.findings.length > 0 || research.statistics.length > 0)) {
-    let researchBlock = '<RESEARCH_CONTEXT>\n';
-    researchBlock += 'Use these verified facts and statistics to strengthen the narrative. Integrate them naturally throughout — do not dump all data in one section.\n\n';
+    let researchBlock = 'Use these verified facts and statistics to strengthen the narrative. Integrate them naturally throughout — do not dump all data in one section.\n\n';
 
     if (research.statistics.length > 0) {
       researchBlock += 'Key Statistics:\n';
@@ -144,13 +145,11 @@ Website: ${funder.website || 'N/A'}
       researchBlock += '\nNote: Research is based on general knowledge. The organization should verify specific figures before submission.\n';
     }
 
-    researchBlock += '</RESEARCH_CONTEXT>';
-    parts.push(researchBlock);
+    parts.push(block('RESEARCH_CONTEXT', researchBlock.trimEnd()));
   }
 
   // Organization + mission context
-  let orgBlock = '<ORG_CONTEXT>\n';
-  orgBlock += `Mission: ${mission}\n`;
+  let orgBlock = `Mission: ${mission}\n`;
   if (orgDetails.orgName) orgBlock += `Organization: ${orgDetails.orgName}\n`;
   if (orgDetails.orgDesc) orgBlock += `About: ${orgDetails.orgDesc}\n`;
   if (orgDetails.budget) orgBlock += `Annual Budget: ${orgDetails.budget}\n`;
@@ -161,11 +160,10 @@ Website: ${funder.website || 'N/A'}
   if (orgDetails.programBudget) orgBlock += `Amount Requested: ${orgDetails.programBudget}\n`;
   if (orgDetails.outcomes) orgBlock += `Expected Outcomes: ${orgDetails.outcomes}\n`;
   if (orgDetails.timeline) orgBlock += `Timeline: ${orgDetails.timeline}\n`;
-  orgBlock += '</ORG_CONTEXT>';
-  parts.push(orgBlock);
+  parts.push(block('ORG_CONTEXT', orgBlock.trimEnd()));
 
   // Final instruction
-  parts.push(`Generate a complete grant proposal for ${funder.name} based on the above context. Structure the proposal with clear sections, integrate the research data naturally, and align the narrative with the funder's priorities and focus areas.`);
+  parts.push(`Generate a complete grant proposal for the funder in FUNDER_CONTEXT based on the above context. Structure the proposal with clear sections, integrate the research data naturally, and align the narrative with the funder's priorities and focus areas.`);
 
   return parts.join('\n\n');
 }
