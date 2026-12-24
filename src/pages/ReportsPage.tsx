@@ -22,7 +22,6 @@ interface PipelineItem { name: string; color: string; count: number; amount: num
 interface ProjectItem { id: string; name: string; count: number; awarded: number; pending: number; }
 interface TimelineItem { quarter: string; submitted: number; awarded: number; }
 interface ComplianceSummary { total: number; compliant: number; upcoming: number; overdue: number; }
-interface FunderTypeItem { type: string; count: number; amount: number; }
 interface FilterOptions { projects: { id: string; name: string }[]; statuses: { slug: string; name: string }[]; }
 
 // Named as the edge functions read them. An empty value means no filter.
@@ -46,7 +45,6 @@ export default function ReportsPage() {
   const [byProject, setByProject] = useState<ProjectItem[]>([]);
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [compliance, setCompliance] = useState<ComplianceSummary | null>(null);
-  const [byFunderType, setByFunderType] = useState<FunderTypeItem[]>([]);
   const [options, setOptions] = useState<FilterOptions | null>(null);
   const [filters, setFilters] = useState(NO_FILTERS);
   const [error, setError] = useState('');
@@ -74,7 +72,6 @@ export default function ReportsPage() {
         setByProject(data.byProject || []);
         setTimeline(data.timeline || []);
         setCompliance(data.compliance);
-        setByFunderType(data.byFunderType || []);
       }
     } catch (err) {
       console.error('Error loading report:', err);
@@ -248,26 +245,6 @@ export default function ReportsPage() {
               <div className="flex gap-4 mt-3 text-xs text-gray-400">
                 <span className="flex items-center gap-1"><span className="w-2 h-2 bg-blue-500 rounded-sm" /> Submitted</span>
                 <span className="flex items-center gap-1"><span className="w-2 h-2 bg-green-500 rounded-sm" /> Awarded</span>
-              </div>
-            </div>
-
-            {/* Funding by Funder Type */}
-            <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5 mb-8">
-              <h2 className="text-sm font-semibold mb-4 flex items-center gap-2"><PieChart size={16} /> Funding by Funder Type</h2>
-              <div className="space-y-3">
-                {byFunderType.length > 0 ? byFunderType.map(item => (
-                  <div key={item.type}>
-                    <div className="flex justify-between text-xs mb-1">
-                      <span className="text-gray-300">{item.type}</span>
-                      <span className="text-gray-400">{item.count} grant{item.count !== 1 ? 's' : ''} · {fmt(item.amount)}</span>
-                    </div>
-                    <div className="h-2 bg-[#0d1117] rounded-full overflow-hidden">
-                      <div className="h-full rounded-full bg-indigo-500 transition-all" style={{
-                        width: `${(item.count / Math.max(...byFunderType.map(b => b.count), 1)) * 100}%`,
-                      }} />
-                    </div>
-                  </div>
-                )) : <p className="text-gray-400 text-sm">No funder type data available</p>}
               </div>
             </div>
 
