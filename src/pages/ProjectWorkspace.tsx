@@ -221,10 +221,16 @@ export default function ProjectWorkspace() {
   const [aiDraft, setAiDraft] = useState<string | null>(null);
   const [aiDraftLoading, setAiDraftLoading] = useState(false);
   const [aiDraftEditable, setAiDraftEditable] = useState(false);
+  const [aiDraftError, setAiDraftError] = useState('');
+  // What to know about the draft shown, e.g. documents that weren't used
+  const [aiDraftNotes, setAiDraftNotes] = useState<string[]>([]);
+  // The latest draft request; one for a grant no longer shown is dropped
+  const draftRequest = useRef(0);
 
   // Reference documents for AI draft
   const [refDocs, setRefDocs] = useState<{ id: string; title: string; file_name: string | null; source_type: string; created_at: string; storage_path: string | null }[]>([]);
   const [refUploading, setRefUploading] = useState(false);
+  const [refDocError, setRefDocError] = useState('');
   const refFileInput = useRef<HTMLInputElement>(null);
 
   // Drawer accordion sections
@@ -650,13 +656,26 @@ export default function ProjectWorkspace() {
     }
   };
 
+  // The grant the drawer is about, for answers that arrive after it changes
+  const openGrantId = useRef<string | null>(null);
+
   // Open grant detail drawer
   const openGrantDetail = async (grant: TrackedGrant) => {
+    const reopened = openGrantId.current === grant.id;
+    openGrantId.current = grant.id;
     setSelectedGrant(grant);
     openDrawer();
     setDrawerSection('overview');
-    setAiDraft(null);
-    setAiDraftEditable(false);
+    // Reopening a grant keeps its draft, or the one being written
+    if (!reopened) {
+      draftRequest.current++;
+      setAiDraftLoading(false);
+      setAiDraft(null);
+      setAiDraftEditable(false);
+      setAiDraftError('');
+      setAiDraftNotes([]);
+      setRefDocs([]);
+    }
     setDeadlineFetchNote(null);
     // Load tasks
     try {
@@ -670,7 +689,8 @@ export default function ProjectWorkspace() {
       console.error('Error loading tasks:', err);
     }
     // Load reference docs
-    loadRefDocs(grant.id);
+    setRefDocError('');
+    loadRefDocs(grant.id).catch(err => console.error('Error loading reference documents:', err));
     // Load compliance
     loadCompliance(grant.id);
   };
@@ -837,14 +857,21 @@ export default function ProjectWorkspace() {
   const handleGenerateDraft = async (grant?: TrackedGrant) => {
     const target = grant || selectedGrant;
     if (!target) return;
-    if (!selectedGrant) {
-      setSelectedGrant(target);
-      openDrawer();
-    }
+    const writing = aiDraftLoading && openGrantId.current === target.id;
+    // From a row: that grant's drawer, not the one opened last
+    if (grant) openGrantDetail(grant);
+    setDrawerSection('draft');
+    if (writing) return;
+    const request = ++draftRequest.current;
+    setAiDraftLoading(true);
+    setAiDraft('');
+    setAiDraftEditable(false);
+    setAiDraftError('');
+    setAiDraftNotes([]);
+    let data: any = null;
+    let error = 'Draft generation failed. Please try again.';
     try {
-      setAiDraftLoading(true);
-      setAiDraft('');
-      setAiDraftEditable(false);
+      const docs = await loadRefDocs(target.id);
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(AI_DRAFT_URL, {
         method: 'POST',
@@ -852,31 +879,38 @@ export default function ProjectWorkspace() {
         body: JSON.stringify({
           grant_id: target.id,
           project_id: id,
-          include_research: true,
-          reference_doc_ids: refDocs.map(d => d.id),
+          reference_doc_ids: docs.map(d => d.id),
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setAiDraft(data.draft);
-        setDrawerSection('draft');
-      } else {
-        const err = await res.json().catch(() => null);
-        setAiDraft(`Draft generation failed: ${err?.error || res.statusText}`);
-      }
+      const body = await res.json();
+      if (res.ok) data = body;
+      else error = body?.error || error;
     } catch (err) { console.error('Error generating draft:', err); }
-    finally { setAiDraftLoading(false); }
+    if (draftRequest.current !== request) return;
+    setAiDraftLoading(false);
+    if (!data?.draft) {
+      setAiDraftError(error);
+      return;
+    }
+    setAiDraft(data.draft);
+    const unused = data.reference_docs_unused || 0;
+    setAiDraftNotes([
+      unused > 0 && `${unused} reference document${unused !== 1 ? 's were' : ' was'} not used: up to 3 files are read, newest first, and scanned pages can't be read.`,
+      data.unverified_statistics && 'Web research found too little, so statistics are from AI knowledge. Verify them with primary sources.',
+    ].filter((note): note is string => Boolean(note)));
   };
 
   // Reference document management
   const loadRefDocs = useCallback(async (grantId: string) => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('application_knowledge_base')
       .select('id, title, file_name, source_type, created_at, storage_path')
       .eq('user_id', user!.id)
       .eq('tracked_grant_id', grantId)
       .order('created_at', { ascending: false });
-    setRefDocs(data || []);
+    if (error) throw error;
+    if (openGrantId.current === grantId) setRefDocs(data || []);
+    return data || [];
   }, [user]);
 
   const handleRefDocUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -884,6 +918,7 @@ export default function ProjectWorkspace() {
     if (!file || !selectedGrant || !user) return;
     try {
       setRefUploading(true);
+      setRefDocError('');
       const ext = file.name.split('.').pop();
       const storagePath = `reference-docs/${user.id}/${selectedGrant.id}/${Date.now()}.${ext}`;
 
@@ -913,11 +948,16 @@ export default function ProjectWorkspace() {
           file_type: file.type,
           storage_path: storagePath,
         });
-      if (dbErr) throw dbErr;
+      if (dbErr) {
+        // Nothing would ever list or delete the file
+        await supabase.storage.from('grant-uploads').remove([storagePath]);
+        throw dbErr;
+      }
 
-      loadRefDocs(selectedGrant.id);
+      loadRefDocs(selectedGrant.id).catch(err => console.error('Error loading reference documents:', err));
     } catch (err) {
       console.error('Upload failed:', err);
+      setRefDocError('That document could not be uploaded. Use a PDF, Word (.docx) or TXT file, or try again.');
     } finally {
       setRefUploading(false);
       if (refFileInput.current) refFileInput.current.value = '';
@@ -925,11 +965,20 @@ export default function ProjectWorkspace() {
   };
 
   const handleDeleteRefDoc = async (docId: string, storagePath: string | null) => {
-    if (storagePath) {
-      await supabase.storage.from('grant-uploads').remove([storagePath]);
+    setRefDocError('');
+    try {
+      if (storagePath) {
+        // Keep the entry when this fails: it is the only way back to the file
+        const { error } = await supabase.storage.from('grant-uploads').remove([storagePath]);
+        if (error) throw error;
+      }
+      const { error } = await supabase.from('application_knowledge_base').delete().eq('id', docId);
+      if (error) throw error;
+      if (selectedGrant) await loadRefDocs(selectedGrant.id);
+    } catch (err) {
+      console.error('Error deleting reference document:', err);
+      setRefDocError('That document could not be deleted. Please try again.');
     }
-    await supabase.from('application_knowledge_base').delete().eq('id', docId);
-    if (selectedGrant) loadRefDocs(selectedGrant.id);
   };
 
   // CSV Import
@@ -1588,10 +1637,7 @@ export default function ProjectWorkspace() {
                               <div className="space-y-1">
                                 {grantsForDay.map(grant => (
                                   <button key={grant.id}
-                                    onClick={() => {
-                                      setSelectedGrant(grant);
-                                      openDrawer();
-                                    }}
+                                    onClick={() => openGrantDetail(grant)}
                                     className="block w-full text-left px-1.5 py-0.5 bg-blue-900/40 text-blue-200 rounded-sm hover:bg-blue-900/60 transition-colors truncate border border-blue-800/50">
                                     <span className="inline-block w-1.5 h-1.5 bg-blue-400 rounded-full mr-1"></span>
                                     {grant.funder_name || 'Grant'}
@@ -2345,9 +2391,10 @@ export default function ProjectWorkspace() {
                     <span>{refUploading ? 'Uploading...' : 'Upload Document'}</span>
                   </button>
                   <input ref={refFileInput} type="file" className="hidden"
-                    accept=".pdf,.doc,.docx,.txt,.rtf,.md"
+                    accept=".pdf,.docx,.txt"
                     onChange={handleRefDocUpload} />
-                  <p className="text-[10px] text-gray-600 text-center">PDF, Word, TXT, RTF, or Markdown</p>
+                  {refDocError && <p role="alert" className="text-xs text-red-400 text-center">{refDocError}</p>}
+                  <p className="text-[10px] text-gray-600 text-center">PDF, Word (.docx), or TXT</p>
                 </div>
                 </div>
               </div>
@@ -2367,13 +2414,13 @@ export default function ProjectWorkspace() {
                 <div className="px-5 py-4 space-y-3">
                   {!aiDraft && !aiDraftLoading && (
                     <p className="text-xs text-gray-400 -mt-1">
-                      The AI will use your uploaded reference documents to match your writing style, research the grant topic with current data, and include MLA citations throughout.
+                      The AI will use your uploaded reference documents to match your writing style, research the grant topic with current data, and name its sources.
                     </p>
                   )}
                   {refDocs.length > 0 && !aiDraft && !aiDraftLoading && (
                     <div className="flex items-center gap-2 p-2.5 bg-purple-500/10 border border-purple-500/20 rounded-lg">
                       <CheckCircle size={14} className="text-purple-400 shrink-0" />
-                      <p className="text-xs text-purple-300">{refDocs.length} reference document{refDocs.length !== 1 ? 's' : ''} will guide the AI's writing style</p>
+                      <p className="text-xs text-purple-300">{refDocs.length} reference document{refDocs.length !== 1 ? 's' : ''} to guide the AI's writing style (up to 3 files are read, newest first)</p>
                     </div>
                   )}
                   <button onClick={() => handleGenerateDraft()} disabled={aiDraftLoading}
@@ -2381,8 +2428,11 @@ export default function ProjectWorkspace() {
                     {aiDraftLoading ? <Loader size={14} className="animate-spin" /> : <Sparkles size={14} />}
                     <span>{aiDraftLoading ? 'Researching & generating...' : aiDraft ? 'Regenerate Draft' : 'Generate AI Draft Proposal'}</span>
                   </button>
+                  {aiDraftError && <p role="alert" className="text-xs text-red-400">{aiDraftError}</p>}
                   {aiDraft && (
                     <div className="space-y-2">
+                      <p className="text-xs text-amber-300">Details you didn't provide were filled in for you. Check the list at the end of the draft, then remove it before submitting.</p>
+                      {aiDraftNotes.map(note => <p key={note} className="text-xs text-amber-300">{note}</p>)}
                       <div className="flex items-center justify-between">
                         <p className="text-xs text-gray-400">Generated proposal</p>
                         <div className="flex items-center gap-2">

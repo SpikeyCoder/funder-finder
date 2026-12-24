@@ -5,7 +5,7 @@
  * structured style information (tone, structure, formatting patterns).
  */
 
-import { CLAUDE_REQUEST, claudeHeaders, textFromMessage } from './claude.ts';
+import { CLAUDE_REQUEST, claudeHeaders, textFromMessage } from '../_shared/claude.ts';
 
 export interface StyleGuide {
   sectionOrder: string[];

@@ -1235,8 +1235,8 @@ export default function GrantWriter() {
 
             {phase === 'done' && (
               <p className="text-xs text-gray-300 text-center mt-4">
-                Replace all [BRACKETS] with your organization's real data
-                before submitting.
+                Details you didn't provide were filled in for you. Check the
+                list at the end of the draft, then remove it before submitting.
                 {researchStats?.fallback &&
                   ' Verify AI-generated statistics with primary sources.'}
               </p>
