@@ -7,6 +7,7 @@ import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
 import DraftText from '../components/DraftText';
 import ShareLinksDialog from '../components/ShareLinksDialog';
+import { isPast, localDay, showDay } from '../lib/day';
 import { plainDraft } from '../lib/draftText';
 import { friendlyError } from '../lib/friendlyErrors';
 import type { PipelineStatus, TrackedGrant, GrantTask, ComplianceRequirement, ComplianceDeliverable, ComplianceAttachment } from '../types';
@@ -592,7 +593,7 @@ export default function ProjectWorkspace() {
       const data = await resp.json();
       if (data.deadline) {
         await handleUpdateGrant(selectedGrant.id, { deadline: data.deadline } as any);
-        setDeadlineFetchNote(`Set to ${new Date(data.deadline).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} (${data.confidence} confidence)`);
+        setDeadlineFetchNote(`Set to ${showDay(data.deadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US')} (${data.confidence} confidence)`);
       } else {
         setDeadlineFetchNote(data.notes || 'No deadline found on that page');
       }
@@ -1425,7 +1426,7 @@ export default function ProjectWorkspace() {
                         )}
                         {filteredTrackedGrants.map(grant => {
                           const statusInfo = grant.pipeline_statuses || getStatusById(grant.status_id);
-                          const isOverdue = grant.deadline && new Date(grant.deadline) < new Date() && !statusInfo?.is_terminal;
+                          const isOverdue = grant.deadline && isPast(grant.deadline) && !statusInfo?.is_terminal;
                           return (
                             <tr key={grant.id} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => openGrantDetail(grant)}>
                               <td className="px-4 py-3">
@@ -1457,7 +1458,7 @@ export default function ProjectWorkspace() {
                                 {grant.deadline ? (
                                   <span className={`text-sm ${isOverdue ? 'text-red-400 font-medium' : 'text-gray-300'}`}>
                                     {isOverdue && <AlertTriangle size={12} className="inline mr-1" />}
-                                    {new Date(grant.deadline).toLocaleDateString()}
+                                    {showDay(grant.deadline)}
                                   </span>
                                 ) : <span className="text-gray-600 text-sm">—</span>}
                               </td>
@@ -1637,12 +1638,8 @@ export default function ProjectWorkspace() {
                         }
 
                         return days.map((day, idx) => {
-                          const dateStr = day.fullDate.toISOString().split('T')[0];
-                          const grantsForDay = trackedGrants.filter(g => {
-                            if (!g.deadline) return false;
-                            const deadlineDate = new Date(g.deadline);
-                            return deadlineDate.toISOString().split('T')[0] === dateStr;
-                          });
+                          const dateStr = localDay(day.fullDate);
+                          const grantsForDay = trackedGrants.filter(g => g.deadline === dateStr);
 
                           const isToday = day.fullDate.toDateString() === new Date().toDateString();
 
@@ -1683,7 +1680,7 @@ export default function ProjectWorkspace() {
                       .map(g => (
                         <li key={g.id}>
                           <button onClick={() => openGrantDetail(g)} className="w-full flex items-center gap-3 p-3 text-left bg-[#161b22] border border-[#30363d] rounded-lg">
-                            <span className="shrink-0 text-xs font-semibold text-blue-400">{new Date(g.deadline!).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span>
+                            <span className="shrink-0 text-xs font-semibold text-blue-400">{showDay(g.deadline!, { month: 'short', day: 'numeric' }, 'en-US')}</span>
                             <span className="text-sm text-white truncate">{g.funder_name || 'Grant'}</span>
                           </button>
                         </li>
@@ -2101,7 +2098,7 @@ export default function ProjectWorkspace() {
                 {selectedGrant.deadline && (
                   <span className="text-xs text-gray-400 flex items-center gap-1">
                     <Calendar size={11} />
-                    {new Date(selectedGrant.deadline).toLocaleDateString()}
+                    {showDay(selectedGrant.deadline)}
                   </span>
                 )}
               </div>
@@ -2128,7 +2125,7 @@ export default function ProjectWorkspace() {
                       <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Deadline</p>
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="text-sm text-white">
-                          {selectedGrant.deadline ? new Date(selectedGrant.deadline).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—'}
+                          {selectedGrant.deadline ? showDay(selectedGrant.deadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US') : '—'}
                         </p>
                         {canEdit && selectedGrant.grant_url && (
                           <button
@@ -2216,7 +2213,7 @@ export default function ProjectWorkspace() {
                           {task.due_date && (
                             <p className={`text-xs ${task.is_overdue ? 'text-red-400' : 'text-gray-400'}`}>
                               <Clock size={10} className="inline mr-0.5" />
-                              {new Date(task.due_date).toLocaleDateString()}
+                              {showDay(task.due_date)}
                             </p>
                           )}
                           {task.assignee_email && <p className="text-xs text-gray-400 truncate">{task.assignee_email}</p>}
@@ -2276,7 +2273,7 @@ export default function ProjectWorkspace() {
                           </p>
                           <p className="text-xs text-gray-400">
                             {item.type.replace(/_/g, ' ')}
-                            {item.due_date && ` · Due ${new Date(item.due_date).toLocaleDateString()}`}
+                            {item.due_date && ` · Due ${showDay(item.due_date)}`}
                           </p>
                         </div>
                         <select aria-label={`Status of ${item.title}`} value={item.status} onChange={e => handleUpdateComplianceStatus(item.id, e.target.value)}

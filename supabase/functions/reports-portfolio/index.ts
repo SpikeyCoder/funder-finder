@@ -43,12 +43,13 @@ Deno.serve(async (req: Request) => {
     const shown = new Set(grants.map(g => g.id));
     const compliance = complianceRows.data.filter(c => !filtered || shown.has(c.tracked_grant_id));
 
-    const now = new Date();
+    // Late from the day after it was due
+    const today = new Date().toISOString().slice(0, 10);
     const complianceSummary = {
       total: compliance.length,
       compliant: compliance.filter(c => ['submitted', 'approved'].includes(c.status)).length,
-      upcoming: compliance.filter(c => c.status === 'upcoming' && c.due_date && new Date(c.due_date) >= now).length,
-      overdue: compliance.filter(c => c.due_date && new Date(c.due_date) < now && !['submitted', 'approved'].includes(c.status)).length,
+      upcoming: compliance.filter(c => c.status === 'upcoming' && c.due_date && c.due_date >= today).length,
+      overdue: compliance.filter(c => c.due_date && c.due_date < today && !['submitted', 'approved'].includes(c.status)).length,
     };
 
     return json(req, {

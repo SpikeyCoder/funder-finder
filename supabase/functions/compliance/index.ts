@@ -35,11 +35,11 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await query.order('due_date', { ascending: true });
       if (error) throw error;
 
-      // Mark overdue items
-      const now = new Date();
+      // Mark overdue items: late from the day after it was due
+      const today = new Date().toISOString().slice(0, 10);
       const enriched = (data || []).map(r => ({
         ...r,
-        is_overdue: r.due_date && new Date(r.due_date) < now && !['submitted', 'approved'].includes(r.status),
+        is_overdue: r.due_date && r.due_date < today && !['submitted', 'approved'].includes(r.status),
       }));
 
       return json(req, enriched);

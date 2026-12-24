@@ -1,4 +1,7 @@
 import { draftBlocks, draftSpans } from '../lib/draftText';
+import ScrollRegion from './ScrollRegion';
+
+const words = (text: string) => draftSpans(text).map(span => span.text).join('');
 
 function Spans({ text }: { text: string }) {
   return (
@@ -34,6 +37,22 @@ export default function DraftText({ text }: { text: string }) {
               <span className="text-gray-400 shrink-0">{block.marker}</span>
               <span className="min-w-0"><Spans text={block.text} /></span>
             </div>
+          );
+        }
+        if (block.kind === 'table') {
+          return (
+            <ScrollRegion key={i} label={['Table', block.header.map(words).filter(Boolean).join(', ')].filter(Boolean).join(': ')} className="border border-[#30363d] rounded-lg">
+              <table className="w-full text-xs text-left">
+                <thead className="border-b border-[#30363d]">
+                  <tr>{block.header.map((cell, c) => <th key={c} scope="col" className="px-2 py-1.5 align-top font-semibold text-white"><Spans text={cell} /></th>)}</tr>
+                </thead>
+                <tbody className="divide-y divide-[#30363d]">
+                  {block.rows.map((row, r) => (
+                    <tr key={r}>{row.map((cell, c) => <td key={c} className="px-2 py-1.5 align-top break-normal"><Spans text={cell} /></td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+            </ScrollRegion>
           );
         }
         return <p key={i} className="whitespace-pre-line"><Spans text={block.text} /></p>;
