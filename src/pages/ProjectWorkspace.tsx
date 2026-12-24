@@ -4,6 +4,9 @@ import { ArrowLeft, Save, Loader, Users, RefreshCw, Plus, Download, Upload, X, C
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
+import DraftText from '../components/DraftText';
+import ShareLinksDialog from '../components/ShareLinksDialog';
+import { plainDraft } from '../lib/draftText';
 import { friendlyError } from '../lib/friendlyErrors';
 import type { PipelineStatus, TrackedGrant, GrantTask, ComplianceRequirement, ComplianceDeliverable, ComplianceAttachment } from '../types';
 import { SUPABASE_URL } from '../lib/supabaseProject';
@@ -14,7 +17,6 @@ const TRACKED_GRANTS_URL = `${SUPABASE_URL}/functions/v1/tracked-grants`;
 const PIPELINE_STATUSES_URL = `${SUPABASE_URL}/functions/v1/pipeline-statuses`;
 const GRANT_TASKS_URL = `${SUPABASE_URL}/functions/v1/grant-tasks`;
 const COMPLIANCE_URL = `${SUPABASE_URL}/functions/v1/compliance`;
-const SHARE_LINK_URL = `${SUPABASE_URL}/functions/v1/share-link`;
 const AI_DRAFT_URL = `${SUPABASE_URL}/functions/v1/ai-draft`;
 const FETCH_DEADLINE_URL = `${SUPABASE_URL}/functions/v1/fetch-grant-deadline`;
 
@@ -214,7 +216,6 @@ export default function ProjectWorkspace() {
   const [newDeliverableText, setNewDeliverableText] = useState<Record<string, string>>({});
 
   // Share link
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [showShareDialog, setShowShareDialog] = useState(false);
 
   // AI Draft
@@ -829,30 +830,6 @@ export default function ProjectWorkspace() {
     await persistDeliverables(comp.id, next);
   };
 
-  // Share link
-  const handleCreateShareLink = async () => {
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      const res = await fetch(SHARE_LINK_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ project_id: id, scope: 'tracker' }),
-      });
-      if (res.ok) {
-        const link = await res.json();
-        setShareUrl(`https://fundermatch.org/shared/${link.token}`);
-        setShowShareDialog(true);
-      } else {
-        const err = await res.json().catch(() => ({ error: 'Unknown error' }));
-        console.error('Share link error:', res.status, err);
-        alert(`Failed to create share link: ${err.error || res.statusText}`);
-      }
-    } catch (err) {
-      console.error('Error creating share link:', err);
-      alert('Failed to create share link. Please try again.');
-    }
-  };
-
   // AI Draft generation
   const handleGenerateDraft = async (grant?: TrackedGrant) => {
     const target = grant || selectedGrant;
@@ -1312,7 +1289,7 @@ export default function ProjectWorkspace() {
                   className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors disabled:opacity-50">
                   <Download size={14} /> Export CSV
                 </button>
-                <button onClick={handleCreateShareLink}
+                <button onClick={() => setShowShareDialog(true)}
                   className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors">
                   <ExternalLink size={14} /> Share
                 </button>
@@ -2440,7 +2417,7 @@ export default function ProjectWorkspace() {
                             className="text-xs text-blue-400 hover:text-blue-300">
                             {aiDraftEditable ? 'Done editing' : 'Edit draft'}
                           </button>
-                          <button onClick={() => { navigator.clipboard.writeText(aiDraft); }}
+                          <button onClick={() => { navigator.clipboard.writeText(plainDraft(aiDraft)); }}
                             className="text-xs text-gray-400 hover:text-white">
                             Copy
                           </button>
@@ -2454,7 +2431,7 @@ export default function ProjectWorkspace() {
                         />
                       ) : (
                         <div className="bg-[#0d1117] border border-[#30363d] rounded-lg p-3 max-h-[400px] overflow-y-auto">
-                          <div className="text-sm text-gray-300 whitespace-pre-wrap leading-relaxed">{aiDraft}</div>
+                          <DraftText text={aiDraft} />
                         </div>
                       )}
                     </div>
@@ -2467,21 +2444,7 @@ export default function ProjectWorkspace() {
         </div>
       )}
 
-      {/* Share dialog */}
-      {showShareDialog && shareUrl && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowShareDialog(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="share-dialog-title" className="bg-[#161b22] border border-[#30363d] rounded-lg p-6 w-[400px] max-w-[90vw]" onClick={e => e.stopPropagation()}>
-            <h3 id="share-dialog-title" className="text-lg font-semibold mb-2">Share Link Created</h3>
-            <p className="text-sm text-gray-400 mb-4">Anyone with this link can view the tracker (read-only).</p>
-            <div className="flex gap-2">
-              <input type="text" readOnly value={shareUrl} aria-label="Shareable link"
-                className="flex-1 bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm" />
-              <button onClick={() => { navigator.clipboard.writeText(shareUrl); setShowShareDialog(false); }}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm">Copy</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showShareDialog && id && <ShareLinksDialog projectId={id} onClose={() => setShowShareDialog(false)} />}
     </>
   );
 }
