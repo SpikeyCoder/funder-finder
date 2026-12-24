@@ -2,6 +2,7 @@
 // Auth: local JWT decode via authFromRequest + adminClient (service-role for
 // user-filtered queries). Replaces the createUserScopedClient flow that was
 // unreliable in the Edge runtime.
+import { isReferenceDocPath } from '../_shared/reference_doc_path.ts';
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { ipRateLimit } from "../_shared/rate_limit.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
@@ -34,7 +35,10 @@ Deno.serve(async (req: Request) => {
 
     if (req.method === 'GET') {
       const projectId = url.searchParams.get('project_id');
-      let query = supabase.from('application_knowledge_base').select('*').eq('user_id', userId);
+      // A grant's reference documents are managed there; those whose grant is
+      // gone are listed here, or nothing would list them
+      let query = supabase.from('application_knowledge_base').select('*').eq('user_id', userId)
+        .or('source_type.neq.reference_doc,tracked_grant_id.is.null');
       if (projectId) query = query.eq('project_id', projectId);
 
       const { data, error } = await query.order('created_at', { ascending: false });
@@ -119,7 +123,29 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'DELETE') {
       const id = url.searchParams.get('id');
       if (!id) return json(req, { error: 'id required' }, 400);
-      await supabase.from('application_knowledge_base').delete().eq('id', id).eq('user_id', userId);
+      const { data: entry, error: entryError } = await supabase
+        .from('application_knowledge_base')
+        .select('storage_path')
+        .eq('id', id)
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (entryError) throw entryError;
+      // SECURITY: storage_path is user-writable, so its file goes only when it
+      // is the caller's own upload.
+      if (isReferenceDocPath(entry?.storage_path, userId)) {
+        const { data: owned, error: ownedError } = await supabase.rpc('owned_grant_uploads', {
+          p_user_id: userId,
+          p_names: [entry.storage_path],
+        });
+        if (ownedError) throw ownedError;
+        if (owned?.length) {
+          const { error } = await supabase.storage.from('grant-uploads').remove([entry.storage_path]);
+          // Keep the entry: it is the only way back to the file
+          if (error) throw error;
+        }
+      }
+      const { error: deleteError } = await supabase.from('application_knowledge_base').delete().eq('id', id).eq('user_id', userId);
+      if (deleteError) throw deleteError;
       return json(req, { success: true });
     }
 

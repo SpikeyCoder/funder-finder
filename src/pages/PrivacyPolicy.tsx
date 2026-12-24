@@ -14,7 +14,7 @@ export default function PrivacyPolicy() {
 
       <main id="main-content" className="px-6 pt-24 pb-20 max-w-3xl mx-auto">
         <h1 className="text-4xl font-bold tracking-tight mb-2">Privacy Policy</h1>
-        <p className="text-sm text-gray-400 mb-10">Last updated: April 7, 2026</p>
+        <p className="text-sm text-gray-400 mb-10">Last updated: December 23, 2026</p>
 
         <div className="space-y-8 text-gray-300 leading-relaxed text-[15px]">
           <section>
@@ -100,6 +100,11 @@ export default function PrivacyPolicy() {
               <li>Supabase — database, authentication, and storage</li>
               <li>Vercel — hosting and content delivery</li>
               <li>OpenAI / Anthropic — AI-powered funder matching and grant writing</li>
+              <li>
+                Tavily — web searches for facts to use in your drafts, made from your mission or
+                your project&rsquo;s description or name, the grant&rsquo;s title, your
+                organization&rsquo;s location or the area you serve, and the people you serve
+              </li>
             </ul>
             <p className="mt-3">
               Each provider processes data in accordance with their own privacy policies.
