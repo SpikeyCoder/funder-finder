@@ -1,172 +1,102 @@
 /**
- * Local-decode + HMAC-verify JWT auth helper for FunderMatch Edge Functions.
+ * auth.ts: who is calling an Edge Function, and the client it queries with.
  *
- * Background: the previous `_shared/user-client.ts` flow relied on
- * `supabase.auth.getUser(token)` inside the Edge runtime to extract the
- * caller's user id. That proved unreliable in production -- every function
- * that used the helper returned 500/401 for valid authenticated users.
+ * `authFromRequest` verifies the caller's session token itself, whatever the
+ * gateway's `verify_jwt` setting is, so a function works the same either way:
+ *   - ES256 and RS256, which Supabase Auth signs sessions with, against the
+ *     project's published keys (see publishedKeys).
+ *   - HS256, the project's older format, against JWT_SECRET.
+ * Any other algorithm, and an HS256 token when no secret is set, is refused.
  *
- * Pattern adopted instead:
- *   * Decode the JWT payload locally.
- *   * Verify the HS256 signature against `SUPABASE_JWT_SECRET` when the
- *     secret is configured (defense-in-depth — the Supabase gateway also
- *     verifies on the way in when functions are deployed without
- *     `--no-verify-jwt`, but we no longer rely solely on the gateway).
- *   * Extract `sub` (user id) from the payload.
- *   * Reject anonymous tokens (`is_anonymous === true`).
- *   * Reject expired tokens.
- *   * Use a service-role client for the database query, filtered explicitly
- *     by `user_id = <sub>` so the function never reads rows that don't
- *     belong to the caller.
- *
- * Pen-test 2026-05-14 finding FM-2026-05-14-01: the previous version of
- * this module skipped signature verification entirely on the assumption
- * that the Supabase gateway had already vetted the token. A function
- * deployed with `--no-verify-jwt` (or a future Supabase config change
- * that silently disables gateway verification) would have caused this
- * helper to accept ANY syntactically-valid JWT, including one minted
- * locally by an attacker with arbitrary `sub` and `exp` claims. The
- * HMAC check added here closes that defense-in-depth gap.
- *
- * When `SUPABASE_JWT_SECRET` is not configured (e.g. local dev), the
- * helper continues to operate in decode-only mode but logs a warning,
- * so missing-config never silently weakens the production posture.
+ * `adminClient` bypasses RLS, so queries filter by the returned user id.
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-
-function base64UrlDecode(b64url: string): string {
-  const b64 = b64url
-    .replace(/-/g, '+')
-    .replace(/_/g, '/')
-    .padEnd(b64url.length + (4 - (b64url.length % 4)) % 4, '=');
-  return atob(b64);
-}
-
-function base64UrlDecodeToBytes(b64url: string): Uint8Array {
-  const binary = base64UrlDecode(b64url);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-interface JwtHeader {
-  alg?: string;
-  typ?: string;
-}
-
-interface JwtPayload {
-  sub?: string;
-  aud?: string | string[];
-  exp?: number;
-  is_anonymous?: boolean;
-  role?: string;
-}
+import { createLocalJWKSet, createRemoteJWKSet, decodeJwt, decodeProtectedHeader, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'npm:jose@5.9.6';
 
 export interface AuthResult {
   userId: string;
   token: string;
 }
 
-let _warnedNoSecret = false;
+/**
+ * The project's published keys: the copy Supabase gives every function, so most
+ * requests need no fetch, then the Auth server for a key that copy lacks.
+ */
+export function publishedKeys(
+  provided = Deno.env.get('SUPABASE_JWKS'),
+  fetched: JWTVerifyGetKey = createRemoteJWKSet(new URL(`${Deno.env.get('SUPABASE_URL')}/auth/v1/.well-known/jwks.json`)),
+): JWTVerifyGetKey {
+  let local: JWTVerifyGetKey;
+  try {
+    local = createLocalJWKSet(JSON.parse(provided!));
+  } catch {
+    return fetched;
+  }
+  return async (header, token) => {
+    try {
+      return await local(header, token);
+    } catch (err) {
+      if (err instanceof errors.JWKSNoMatchingKey) return fetched(header, token);
+      throw err;
+    }
+  };
+}
 
-async function verifyHs256(
-  signingInput: string,
-  signature: Uint8Array,
-  secret: string,
-): Promise<boolean> {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['verify'],
-  );
-  return crypto.subtle.verify(
-    'HMAC',
-    key,
-    signature,
-    encoder.encode(signingInput),
-  );
+// Our fault, not the caller's, so statusForAuthError must not make this a 401
+const UNCHECKED = 'Could not check your session. Please try again.';
+// What jose reports when the published keys can't be read, rather than the token
+const KEYS_UNAVAILABLE = ['ERR_JOSE_GENERIC', 'ERR_JWKS_TIMEOUT', 'ERR_JWKS_INVALID'];
+
+/** The token's claims once its signature and expiry check out; throws otherwise. */
+export async function verifiedClaims(
+  token: string,
+  keys: JWTVerifyGetKey = publishedKeys(),
+  secret: string = Deno.env.get('JWT_SECRET') || Deno.env.get('SUPABASE_JWT_SECRET') || '',
+): Promise<JWTPayload> {
+  let alg: string | undefined;
+  let sub: string | undefined;
+  try {
+    alg = decodeProtectedHeader(token).alg;
+    sub = decodeJwt(token).sub;
+  } catch {
+    throw new Error('Malformed JWT');
+  }
+  // The public anon key, which the site sends when nobody is signed in
+  if (!sub) throw new Error('Invalid JWT');
+  if (alg === 'HS256' && !secret) {
+    console.error('authFromRequest: HS256 session, but JWT_SECRET is not set');
+    throw new Error(UNCHECKED);
+  }
+  const required = { requiredClaims: ['exp', 'sub'] };
+  try {
+    if (alg === 'HS256') {
+      const key = new TextEncoder().encode(secret);
+      return (await jwtVerify(token, key, { ...required, algorithms: ['HS256'] })).payload;
+    }
+    // Refuses every other algorithm, 'none' included
+    return (await jwtVerify(token, keys, { ...required, algorithms: ['ES256', 'RS256'] })).payload;
+  } catch (err) {
+    if (err instanceof errors.JWTExpired) throw new Error('JWT expired');
+    if (err instanceof errors.JOSEError && !KEYS_UNAVAILABLE.includes(err.code)) throw new Error('Invalid JWT');
+    console.error('authFromRequest: could not read the published keys:', err);
+    throw new Error(UNCHECKED);
+  }
 }
 
 /**
- * Extract and validate the caller's JWT from the Authorization header.
- * Returns the caller's user id (the JWT `sub` claim) and the raw token.
- * Throws if the header is missing, malformed, anonymous, expired, or
- * has a signature that does not verify against `SUPABASE_JWT_SECRET`.
+ * The caller's user id (the token's `sub`) and the raw token. Throws when the
+ * Authorization header is missing or its token is not a signed-in user's.
  */
 export async function authFromRequest(req: Request): Promise<AuthResult> {
   const authHeader = req.headers.get('authorization');
-  if (!authHeader) {
-    throw new Error('Missing Authorization header');
-  }
-  const token = authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7)
-    : authHeader;
-  if (!token) {
-    throw new Error('Malformed Authorization header: missing token');
-  }
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    throw new Error('Malformed JWT: expected 3 segments');
-  }
+  if (!authHeader) throw new Error('Missing Authorization header');
+  const token = authHeader.replace(/^Bearer /, '');
+  if (!token) throw new Error('Malformed Authorization header: missing token');
 
-  let header: JwtHeader;
-  try {
-    header = JSON.parse(base64UrlDecode(parts[0]));
-  } catch (e: any) {
-    throw new Error(`Malformed JWT: header not JSON (${e?.message || e})`);
-  }
-  if (header.alg && header.alg !== 'HS256') {
-    // Supabase may issue tokens with asymmetric algorithms (e.g. RS256).
-    // Log a warning but do not reject — HMAC verification will be skipped
-    // for non-HS256 tokens; the Supabase gateway is the primary verifier.
-    console.warn(`authFromRequest: non-HS256 alg "${header.alg}" — skipping local HMAC verification`);
-  }
-
-  let payload: JwtPayload;
-  try {
-    payload = JSON.parse(base64UrlDecode(parts[1]));
-  } catch (e: any) {
-    throw new Error(`Malformed JWT: payload not JSON (${e?.message || e})`);
-  }
-
-  // Signature verification — defense in depth.
-  const secret = Deno.env.get('JWT_SECRET') || Deno.env.get('SUPABASE_JWT_SECRET') || '';
-  const isHs256 = !header.alg || header.alg === 'HS256';
-  if (secret && isHs256) {
-    const signingInput = `${parts[0]}.${parts[1]}`;
-    let sigBytes: Uint8Array;
-    try {
-      sigBytes = base64UrlDecodeToBytes(parts[2]);
-    } catch (e: any) {
-      throw new Error(`Malformed JWT: signature not base64url (${e?.message || e})`);
-    }
-    const ok = await verifyHs256(signingInput, sigBytes, secret);
-    if (!ok) {
-      throw new Error('JWT signature verification failed');
-    }
-  } else if (!secret && !_warnedNoSecret) {
-    _warnedNoSecret = true;
-    console.warn(
-      'authFromRequest: JWT_SECRET not set — running in decode-only ' +
-      'mode. The Supabase gateway is the only line of defence against forged ' +
-      'tokens. Set the secret in Edge Function config for defense-in-depth.',
-    );
-  }
-
-  if (payload.is_anonymous === true) {
-    throw new Error('Anonymous tokens not accepted');
-  }
-  if (!payload.sub) {
-    throw new Error('JWT missing sub claim');
-  }
-  if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
-    throw new Error('JWT expired');
-  }
-  return { userId: payload.sub, token };
+  const claims = await verifiedClaims(token);
+  if (claims.is_anonymous === true) throw new Error('Anonymous tokens not accepted');
+  return { userId: claims.sub!, token };
 }
 
 /**

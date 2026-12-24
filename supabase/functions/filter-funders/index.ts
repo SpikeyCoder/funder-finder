@@ -24,11 +24,13 @@ Deno.serve(async (req: Request) => {
   try {
     // Auth is optional for public browse queries; peer filtering requires it.
     let authenticatedUserId: string | null = null;
+    let authError = 'Missing Authorization';
     try {
       const { userId } = await authFromRequest(req);
       authenticatedUserId = userId;
-    } catch {
+    } catch (err) {
       // Auth is optional for public browse queries.
+      if (err instanceof Error) authError = err.message;
     }
 
     // Read mv_funder_search_index with the service-role key.
@@ -104,10 +106,11 @@ Deno.serve(async (req: Request) => {
 
     if (project_id && gives_to_peers) {
       if (!authenticatedUserId) {
+        const status = statusForAuthError(authError);
         return new Response(
-          JSON.stringify({ error: 'Authentication required for peer filtering' }),
+          JSON.stringify({ error: status === 401 ? 'Authentication required for peer filtering' : authError }),
           {
-            status: 401,
+            status,
             headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
           }
         );

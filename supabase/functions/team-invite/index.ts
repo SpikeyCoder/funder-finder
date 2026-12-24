@@ -131,8 +131,8 @@ Deno.serve(async (req: Request) => {
     const auth = await authFromRequest(req);
     userId = auth.userId;
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unauthorized';
-    return json(req, { error: message }, 401);
+    const message = err instanceof Error ? err.message : 'Missing Authorization';
+    return json(req, { error: message }, statusForAuthError(message));
   }
 
   const supabase = sharedAdminClient();
