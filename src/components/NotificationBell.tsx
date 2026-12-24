@@ -59,7 +59,13 @@ function notifTitle(n: NotifRow): string {
       return `${count} new funder match${count === 1 ? '' : 'es'} for ${proj}`;
     }
     case 'weekly_digest':
-      return 'Your weekly FunderMatch digest';
+      return 'Your next two weeks: deadlines and tasks';
+    case 'report_reminder':
+      return `Post-award requirement due: ${p.report_title || 'Untitled'}`;
+    case 'grant_changed':
+      return `${p.field === 'status' ? 'Status' : 'Deadline'} changed: ${p.grant_name || 'A tracked grant'}`;
+    case 'team_member_joined':
+      return `${p.member || 'Someone'} joined your team`;
     default:
       return 'Notification';
   }
@@ -73,6 +79,12 @@ function notifDetail(n: NotifRow): string | null {
   }
   if (n.type === 'deadline_reminder' && p.deadline) {
     return `Due ${p.deadline}`;
+  }
+  if (n.type === 'report_reminder' && p.due_date) {
+    return `Due ${p.due_date}`;
+  }
+  if (n.type === 'grant_changed') {
+    return `Now ${p.value || 'no deadline'}`;
   }
   return null;
 }
