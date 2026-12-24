@@ -4,6 +4,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { isEmailAddress } from "../_shared/email_text.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -19,6 +20,15 @@ function jsonResponse(req: Request, data: unknown, status = 200) {
 
 function errorResponse(req: Request, message: string, status = 400) {
   return jsonResponse(req, { error: message }, status);
+}
+
+// What is wrong with a task's title or assignee, if anything
+function taskProblem(title: unknown, assigneeEmail: unknown): string | null {
+  if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > 300)) {
+    return 'A task needs a title of at most 300 characters';
+  }
+  if (assigneeEmail && !isEmailAddress(assigneeEmail)) return 'Assign the task to one email address';
+  return null;
 }
 
 Deno.serve(async (req: Request) => {
@@ -68,6 +78,8 @@ Deno.serve(async (req: Request) => {
       const body = await req.json();
       const { tracked_grant_id, title, description, assignee_email, due_date } = body;
       if (!tracked_grant_id || !title) return errorResponse(req, 'tracked_grant_id and title are required');
+      const problem = taskProblem(title, assignee_email);
+      if (problem) return errorResponse(req, problem);
       const { data: grant } = await supabase
         .from('tracked_grants')
         .select('user_id, project_id')
@@ -102,6 +114,8 @@ Deno.serve(async (req: Request) => {
       const body = await req.json();
       const taskId = body.id || url.searchParams.get('task_id');
       if (!taskId) return errorResponse(req, 'Task ID required');
+      const problem = taskProblem(body.title, body.assignee_email);
+      if (problem) return errorResponse(req, problem);
       const updates: any = {};
       if (body.title !== undefined) updates.title = body.title;
       if (body.description !== undefined) updates.description = body.description;

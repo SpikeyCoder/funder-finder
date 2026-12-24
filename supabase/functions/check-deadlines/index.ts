@@ -10,6 +10,7 @@ const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
+import { isEmailAddress } from "../_shared/email_text.ts";
 
 const CORS_HEADERS_OPTS = { methods: "POST, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -115,7 +116,7 @@ async function scheduleDeadlineReminders(supabase: any): Promise<number> {
         .select('id')
         .eq('user_id', pref.user_id)
         .eq('type', 'deadline_reminder')
-        .containedBy('payload', { grant_id: grant.id, days_until: daysUntil })
+        .contains('payload', { grant_id: grant.id, deadline: grant.deadline, days_until: daysUntil })
         .limit(1);
 
       if (existing && existing.length > 0) continue;
@@ -180,7 +181,7 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
         .select('id')
         .eq('user_id', pref.user_id)
         .eq('type', 'task_reminder')
-        .containedBy('payload', { task_id: task.id, days_until: daysUntil })
+        .contains('payload', { task_id: task.id, due_date: task.due_date, days_until: daysUntil })
         .limit(1);
 
       if (existing && existing.length > 0) continue;
@@ -206,14 +207,18 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
   return scheduled;
 }
 
-// Send task reminders to non-platform assignees (external emails)
+// How many people outside FunderMatch one account's tasks can remind in a day
+const EXTERNAL_PER_DAY = 10;
+
+// Send task reminders to non-platform assignees (external emails). They carry
+// no text the user typed.
 async function scheduleExternalAssigneeReminders(supabase: any): Promise<number> {
   let scheduled = 0;
   const today = new Date();
 
   const { data: tasks } = await supabase
     .from('tasks')
-    .select('id, title, due_date, assignee_email, project_id, tracked_grant_id, tracked_grants(funder_name)')
+    .select('id, user_id, due_date, assignee_email, project_id')
     .neq('status', 'done')
     .not('due_date', 'is', null)
     .not('assignee_email', 'is', null);
@@ -221,21 +226,41 @@ async function scheduleExternalAssigneeReminders(supabase: any): Promise<number>
   if (!tasks) return 0;
 
   for (const task of tasks) {
-    if (!task.assignee_email) continue;
+    if (!isEmailAddress(task.assignee_email)) continue;
     const dueDate = new Date(task.due_date);
     const daysUntil = Math.ceil((dueDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
     if (daysUntil < 0 || ![3, 1].includes(daysUntil)) continue;
 
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('notification_queue')
       .select('id')
       .eq('email', task.assignee_email)
       .eq('type', 'task_reminder')
-      .filter('payload->task_id', 'eq', task.id)
-      .filter('payload->days_until', 'eq', daysUntil)
+      .filter('payload->>task_id', 'eq', task.id)
+      .filter('payload->>due_date', 'eq', task.due_date)
+      .filter('payload->>days_until', 'eq', String(daysUntil))
       .limit(1);
+    if (existingError) {
+      console.error('[external reminders] lookup error for task', task.id, existingError.message);
+      continue;
+    }
 
     if (existing && existing.length > 0) continue;
+
+    const { count, error: countError } = await supabase
+      .from('notification_queue')
+      .select('id', { count: 'exact', head: true })
+      .is('user_id', null)
+      .eq('payload->>assigned_by', task.user_id)
+      .gte('created_at', `${today.toISOString().slice(0, 10)}T00:00:00Z`);
+    if (countError) {
+      console.error('[external reminders] count error for task', task.id, countError.message);
+      continue;
+    }
+    if ((count ?? 0) >= EXTERNAL_PER_DAY) {
+      console.warn('[external reminders] daily limit reached, skipped task', task.id);
+      continue;
+    }
 
     await supabase.from('notification_queue').insert({
       user_id: null,
@@ -243,8 +268,8 @@ async function scheduleExternalAssigneeReminders(supabase: any): Promise<number>
       type: 'task_reminder',
       payload: {
         task_id: task.id,
-        task_title: task.title,
-        grant_name: (task as any).tracked_grants?.funder_name,
+        assigned_by: task.user_id,
+        task_title: 'A FunderMatch user assigned you a task',
         due_date: task.due_date,
         days_until: daysUntil,
         link: `https://fundermatch.org/projects/${task.project_id}/tracker`,

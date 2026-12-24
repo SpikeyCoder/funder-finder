@@ -10,6 +10,7 @@ const SENDGRID_API_KEY = Deno.env.get('SENDGRID_API_KEY') || '';
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
+import { htmlPayload, subjectLine } from "../_shared/email_text.ts";
 
 const CORS_HEADERS_OPTS = { methods: "POST, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -104,6 +105,7 @@ async function sendEmail(notification: any): Promise<void> {
   }
 
   const { type, email, payload } = notification;
+  const safe = htmlPayload(payload);
   let subject = '';
   let htmlContent = '';
 
@@ -112,9 +114,9 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] ${payload.funder_name} deadline in ${payload.days_until} day${payload.days_until !== 1 ? 's' : ''}`;
       htmlContent = `
         <h2>Grant Deadline Reminder</h2>
-        <p><strong>${payload.grant_name || payload.funder_name}</strong></p>
-        <p>Deadline: <strong>${payload.deadline}</strong> (${payload.days_until} day${payload.days_until !== 1 ? 's' : ''} away)</p>
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.grant_name || safe.funder_name}</strong></p>
+        <p>Deadline: <strong>${safe.deadline}</strong> (${safe.days_until} day${safe.days_until !== 1 ? 's' : ''} away)</p>
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -122,10 +124,10 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] Task due ${payload.days_until === 0 ? 'today' : payload.days_until === 1 ? 'tomorrow' : `in ${payload.days_until} days`}: ${payload.task_title}`;
       htmlContent = `
         <h2>Task Due Date Reminder</h2>
-        <p><strong>${payload.task_title}</strong></p>
-        ${payload.grant_name ? `<p>Grant: ${payload.grant_name}</p>` : ''}
-        <p>Due: <strong>${payload.due_date}</strong></p>
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.task_title}</strong></p>
+        ${safe.grant_name ? `<p>Grant: ${safe.grant_name}</p>` : ''}
+        <p>Due: <strong>${safe.due_date}</strong></p>
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -133,10 +135,10 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] Task assigned: ${payload.task_title}`;
       htmlContent = `
         <h2>New Task Assigned</h2>
-        <p><strong>${payload.task_title}</strong></p>
-        ${payload.grant_name ? `<p>Grant: ${payload.grant_name}</p>` : ''}
-        ${payload.due_date ? `<p>Due: ${payload.due_date}</p>` : ''}
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.task_title}</strong></p>
+        ${safe.grant_name ? `<p>Grant: ${safe.grant_name}</p>` : ''}
+        ${safe.due_date ? `<p>Due: ${safe.due_date}</p>` : ''}
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -144,10 +146,10 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] Deadline changed: ${payload.grant_name}`;
       htmlContent = `
         <h2>Grant Deadline Changed</h2>
-        <p><strong>${payload.grant_name}</strong></p>
-        <p>Previous deadline: <strong>${payload.old_deadline}</strong></p>
-        <p>New deadline: <strong>${payload.new_deadline}</strong></p>
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.grant_name}</strong></p>
+        <p>Previous deadline: <strong>${safe.old_deadline}</strong></p>
+        <p>New deadline: <strong>${safe.new_deadline}</strong></p>
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -155,9 +157,9 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] Compliance due: ${payload.title}`;
       htmlContent = `
         <h2>Compliance Deadline Reminder</h2>
-        <p><strong>${payload.title}</strong></p>
-        <p>Due: <strong>${payload.due_date}</strong> (${payload.days_until} day${payload.days_until !== 1 ? 's' : ''} away)</p>
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.title}</strong></p>
+        <p>Due: <strong>${safe.due_date}</strong> (${safe.days_until} day${safe.days_until !== 1 ? 's' : ''} away)</p>
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -165,9 +167,9 @@ async function sendEmail(notification: any): Promise<void> {
       subject = `[FunderMatch] Status updated: ${payload.grant_name}`;
       htmlContent = `
         <h2>Grant Status Changed</h2>
-        <p><strong>${payload.grant_name}</strong></p>
-        <p>Status: <strong>${payload.old_status}</strong> → <strong>${payload.new_status}</strong></p>
-        <p><a href="${payload.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
+        <p><strong>${safe.grant_name}</strong></p>
+        <p>Status: <strong>${safe.old_status}</strong> → <strong>${safe.new_status}</strong></p>
+        <p><a href="${safe.link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">View in FunderMatch</a></p>
       `;
       break;
 
@@ -185,7 +187,7 @@ async function sendEmail(notification: any): Promise<void> {
     body: JSON.stringify({
       personalizations: [{ to: [{ email }] }],
       from: { email: 'notifications@fundermatch.org', name: 'FunderMatch' },
-      subject,
+      subject: subjectLine(subject),
       content: [{ type: 'text/html', value: htmlContent }],
     }),
   });

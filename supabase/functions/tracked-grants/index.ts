@@ -3,7 +3,7 @@
 // service-role client filtered by user_id. Replaces the supabase.auth.getUser()
 // flow that was unreliable in the Edge runtime.
 
-import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
+import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
@@ -119,7 +119,7 @@ Deno.serve(async (req: Request) => {
   let stage = 'init';
   try {
     stage = 'auth';
-    const { userId } = await authFromRequest(req);
+    const { userId, token } = await authFromRequest(req);
     const supabase = adminClient();
     const url = new URL(req.url);
 
@@ -156,7 +156,7 @@ Deno.serve(async (req: Request) => {
           .single();
         if (error || !grant) return errorResponse(req, 'Grant not found', 404);
 
-        const { data: tasks } = await supabase
+        const { data: tasks } = await userClient(token)
           .from('tasks')
           .select('*')
           .eq('tracked_grant_id', grantId)
@@ -321,6 +321,14 @@ Deno.serve(async (req: Request) => {
 
       let statusId: string | undefined;
       if (body.status_id) {
+        const { data: status, error: statusError } = await supabase
+          .from('pipeline_statuses')
+          .select('id')
+          .eq('id', body.status_id)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (statusError) return errorResponse(req, statusError.message, 500, { stage });
+        if (!status) return errorResponse(req, 'Status not found');
         statusId = body.status_id;
       } else {
         const slug = status_slug || 'researching';
@@ -378,6 +386,14 @@ Deno.serve(async (req: Request) => {
       if (body.awarded_amount !== undefined) updates.awarded_amount = body.awarded_amount ? parseFloat(body.awarded_amount) : null;
       if (body.awarded_date !== undefined) updates.awarded_date = body.awarded_date || null;
       if (body.status_id) {
+        const { data: status, error: statusError } = await supabase
+          .from('pipeline_statuses')
+          .select('id')
+          .eq('id', body.status_id)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (statusError) return errorResponse(req, statusError.message, 500, { stage });
+        if (!status) return errorResponse(req, 'Status not found');
         updates.status_id = body.status_id;
       } else if (body.status_slug) {
         const { data: status } = await supabase
