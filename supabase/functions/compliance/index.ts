@@ -4,6 +4,7 @@ import { sanitiseError } from '../_shared/errors.ts';
 import { authFromRequest, adminClient } from "../_shared/auth.ts";
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { grantAccess } from "../_shared/project_access.ts";
 
 const CORS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS(req: Request | null = null): Record<string, string> {
@@ -55,9 +56,15 @@ Deno.serve(async (req: Request) => {
       if (!allowed.title) {
         return json(req, { error: 'title required' }, 400);
       }
+      if (!allowed.tracked_grant_id) {
+        return json(req, { error: 'tracked_grant_id required' }, 400);
+      }
+      const access = await grantAccess(supabase, allowed.tracked_grant_id, userId);
+      if (!access) return json(req, { error: 'Grant not found' }, 404);
+      if (!access.canEdit) return json(req, { error: "You can't edit this project" }, 403);
       const { data, error } = await supabase
         .from('compliance_requirements')
-        .insert({ ...allowed, user_id: userId })
+        .insert({ ...allowed, project_id: access.projectId, user_id: userId })
         .select()
         .single();
       if (error) throw error;
@@ -108,9 +115,7 @@ Deno.serve(async (req: Request) => {
 // dropped every field and broke requirement creation.
 type ComplianceDeliverable = { id: string; text: string; done: boolean };
 type ComplianceAttachment = { name: string; url?: string | null; uploaded_at?: string };
-type ComplianceInsert = {
-  tracked_grant_id?: string | null;
-  project_id?: string | null;
+type ComplianceUpdate = {
   title?: string;
   type?: string | null;
   description?: string | null;
@@ -120,17 +125,18 @@ type ComplianceInsert = {
   // FM-IC-RPT-002: structured deliverables checklist + persisted attachments
   deliverables?: ComplianceDeliverable[];
   attachments?: ComplianceAttachment[];
+  completed_at?: string;
+  updated_at?: string;
 };
-type ComplianceUpdate = ComplianceInsert & { completed_at?: string; updated_at?: string };
+// A requirement stays on the grant it was added to; its project is the grant's.
+type ComplianceInsert = ComplianceUpdate & { tracked_grant_id?: string | null };
 
-const INSERT_KEYS: (keyof ComplianceInsert)[] = [
-  'tracked_grant_id', 'project_id', 'title', 'type',
-  'description', 'due_date', 'status', 'assignee_email',
+const SHARED_KEYS: (keyof ComplianceUpdate)[] = [
+  'title', 'type', 'description', 'due_date', 'status', 'assignee_email',
   'deliverables', 'attachments',
 ];
-const UPDATE_KEYS: (keyof ComplianceUpdate)[] = [
-  ...INSERT_KEYS, 'completed_at', 'updated_at',
-];
+const INSERT_KEYS: (keyof ComplianceInsert)[] = ['tracked_grant_id', ...SHARED_KEYS];
+const UPDATE_KEYS: (keyof ComplianceUpdate)[] = [...SHARED_KEYS, 'completed_at', 'updated_at'];
 
 function pickAllowedInsert(body: Record<string, unknown>): ComplianceInsert {
   const out: ComplianceInsert = {};
