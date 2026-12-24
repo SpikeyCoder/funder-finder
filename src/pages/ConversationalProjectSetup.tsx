@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { projectMission } from '../lib/nteeCategories';
+import { keptResults, saveMatches } from '../lib/projectMatches';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
 import { showDay } from '../lib/day';
@@ -229,6 +230,7 @@ export default function ConversationalProjectSetup() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
+  const [matchesFailed, setMatchesFailed] = useState(false);
   const [matchCounts, setMatchCounts] = useState<{ total: number; highFit: number; closingSoon: number } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -354,26 +356,19 @@ export default function ConversationalProjectSetup() {
             budgetBand: draft.funding_target ? `${draft.funding_target}-${draft.funding_target}` : undefined,
           }),
         });
-        if (matchRes.ok) {
-          const m = await matchRes.json();
-          const results = Array.isArray(m.results) ? m.results : [];
-          const highFit = results.filter((r: any) => (r.fit_score || 0) >= 0.7).length;
-          const closingSoon = results.filter((r: any) => r.next_deadline_within_30d).length;
-          setMatchCounts({ total: results.length, highFit, closingSoon });
-          if (results.length > 0) {
-            const rows = results.slice(0, 50).map((r: any) => ({
-              project_id: data.id,
-              funder_ein: r.foundation_ein || r.id || '',
-              funder_name: r.name || r.foundation_ein || '',
-              match_score: Math.round((r.fit_score || 0) * 100),
-              match_reasons: r.fit_explanation || null,
-              gives_to_peers: !!r.gives_to_peers,
-              computed_at: new Date().toISOString(),
-            })).filter((r: any) => r.funder_ein);
-            if (rows.length > 0) await supabase.from('project_matches').insert(rows);
-          }
-        }
-      } catch (e) { console.warn('Match computation failed (non-blocking):', e); }
+        if (!matchRes.ok) throw new Error(`Match computation failed (${matchRes.status})`);
+        const m = await matchRes.json();
+        const results = Array.isArray(m.results) ? m.results : [];
+        await saveMatches(supabase, data.id, results);
+        // Count what the project's page will list
+        const kept = keptResults<any>(results);
+        const highFit = kept.filter((r: any) => (r.fit_score || 0) >= 0.7).length;
+        const closingSoon = kept.filter((r: any) => r.next_deadline_within_30d).length;
+        setMatchCounts({ total: kept.length, highFit, closingSoon });
+      } catch (e) {
+        console.warn('Match computation failed (non-blocking):', e);
+        setMatchesFailed(true);
+      }
 
       setView('success');
     } catch (err: any) {
@@ -471,7 +466,7 @@ export default function ConversationalProjectSetup() {
 
           {view === 'review' && <ReviewView draft={draft} confidence={confidence} onEdit={editField} onBack={() => setView('chat')} onCreate={createProject} creating={creating} />}
 
-          {view === 'success' && <SuccessView draft={draft} matchCounts={matchCounts} projectId={createdProjectId} />}
+          {view === 'success' && <SuccessView draft={draft} matchCounts={matchCounts} matchesFailed={matchesFailed} projectId={createdProjectId} />}
         </div>
       </main>
     </>
@@ -552,7 +547,7 @@ function ReviewView({ draft, confidence, onEdit, onBack, onCreate, creating }: {
 
 // ── Success view ─────────────────────────────────────────────────────────
 
-function SuccessView({ draft, matchCounts, projectId }: { draft: ProjectDraft; matchCounts: { total: number; highFit: number; closingSoon: number } | null; projectId: string | null }) {
+function SuccessView({ draft, matchCounts, matchesFailed, projectId }: { draft: ProjectDraft; matchCounts: { total: number; highFit: number; closingSoon: number } | null; matchesFailed: boolean; projectId: string | null }) {
   const navigate = useNavigate();
   const subtitle = [
     draft.name,
@@ -586,7 +581,7 @@ function SuccessView({ draft, matchCounts, projectId }: { draft: ProjectDraft; m
           </div>
         )}
         <div className="flex flex-wrap gap-3 mt-7">
-          <button onClick={() => projectId && navigate(`/projects/${projectId}/matches`)} disabled={!projectId}
+          <button onClick={() => projectId && navigate(`/projects/${projectId}/matches`, { state: { matchesFailed } })} disabled={!projectId}
             className="flex-1 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2">
             See funder matches →
           </button>
