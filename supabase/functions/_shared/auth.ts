@@ -9,6 +9,7 @@
  * Any other algorithm, and an HS256 token when no secret is set, is refused.
  *
  * `adminClient` bypasses RLS, so queries filter by the returned user id.
+ * `userClient` doesn't: it sees what the caller may see.
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
@@ -112,6 +113,22 @@ export function adminClient() {
   }
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+/**
+ * Create a Supabase client that acts as the caller, so row-level security
+ * decides what it sees. `token` is the one `authFromRequest` returned.
+ */
+export function userClient(token: string) {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_ANON_KEY');
+  if (!url || !key) {
+    throw new Error('Server config missing: SUPABASE_URL or SUPABASE_ANON_KEY');
+  }
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
   });
 }
 

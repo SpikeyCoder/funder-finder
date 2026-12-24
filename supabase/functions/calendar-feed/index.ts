@@ -5,7 +5,7 @@
 // unreliable in the Edge runtime.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
+import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { ipRateLimit } from "../_shared/rate_limit.ts";
 
@@ -84,7 +84,7 @@ Deno.serve(async (req: Request) => {
     // Get tracked grants with deadlines
     let grantsQuery = serviceRoleClient
       .from('tracked_grants')
-      .select('*, pipeline_statuses(name, slug)')
+      .select('*, pipeline_statuses(user_id, name)')
       .eq('user_id', feed.user_id)
       .not('deadline', 'is', null);
 
@@ -101,15 +101,21 @@ Deno.serve(async (req: Request) => {
         .from('projects')
         .select('name')
         .eq('id', feed.project_id)
-        .single();
+        .eq('user_id', feed.user_id)
+        .maybeSingle();
       if (project) calName = `FunderMatch - ${project.name}`;
     }
+
+    // The grant a task or report belongs to, when it is the feed owner's
+    const ownGrant = (row: any) =>
+      row.tracked_grants?.user_id === feed.user_id ? row.tracked_grants : null;
 
     // Build .ics content
     const events: string[] = [];
 
     for (const g of grants || []) {
-      const status = (g as any).pipeline_statuses?.name || '';
+      const pipelineStatus = (g as any).pipeline_statuses;
+      const status = pipelineStatus?.user_id === feed.user_id ? pipelineStatus.name : '';
       const summary = escapeIcs(`DEADLINE: ${g.funder_name}${g.grant_title ? ' - ' + g.grant_title : ''}`);
       const description = escapeIcs(
         `Status: ${status}` +
@@ -133,7 +139,7 @@ Deno.serve(async (req: Request) => {
     if (feed.include_tasks) {
       let tasksQuery = serviceRoleClient
         .from('tasks')
-        .select('*, tracked_grants(funder_name, grant_title)')
+        .select('*, tracked_grants(user_id, funder_name, grant_title)')
         .eq('user_id', feed.user_id)
         .not('due_date', 'is', null)
         .neq('status', 'done');
@@ -145,7 +151,7 @@ Deno.serve(async (req: Request) => {
       const { data: tasks } = await tasksQuery;
 
       for (const t of tasks || []) {
-        const grantInfo = (t as any).tracked_grants;
+        const grantInfo = ownGrant(t);
         const summary = escapeIcs(`TASK: ${t.title}`);
         const description = escapeIcs(
           (grantInfo ? `Grant: ${grantInfo.funder_name}${grantInfo.grant_title ? ' - ' + grantInfo.grant_title : ''}` : '') +
@@ -171,7 +177,7 @@ Deno.serve(async (req: Request) => {
     if (feed.include_compliance !== false) {
       let complianceQuery = serviceRoleClient
         .from('compliance_requirements')
-        .select('*, tracked_grants(funder_name, grant_title)')
+        .select('*, tracked_grants(user_id, funder_name, grant_title)')
         .eq('user_id', feed.user_id)
         .not('due_date', 'is', null)
         .not('status', 'in', '(submitted,approved)');
@@ -193,7 +199,7 @@ Deno.serve(async (req: Request) => {
       };
 
       for (const c of requirements || []) {
-        const grantInfo = (c as any).tracked_grants;
+        const grantInfo = ownGrant(c);
         const typeLabel = REQ_TYPE_LABELS[(c as any).type] || 'Report';
         const summary = escapeIcs(`REPORT DUE: ${c.title}`);
         const description = escapeIcs(
@@ -240,12 +246,12 @@ Deno.serve(async (req: Request) => {
 
   // Authenticated endpoints for managing feeds
   try {
-    const { userId } = await authFromRequest(req);
+    const { userId, token: sessionToken } = await authFromRequest(req);
     const supabase = adminClient();
 
     if (req.method === 'GET') {
       // List user's feeds
-      const { data: feeds, error } = await supabase
+      const { data: feeds, error } = await userClient(sessionToken)
         .from('calendar_feeds')
         .select('*, projects(name)')
         .eq('user_id', userId);
@@ -259,6 +265,17 @@ Deno.serve(async (req: Request) => {
       const projectId = body.project_id || null;
       const includeTasks = body.include_tasks !== false;
       const includeCompliance = body.include_compliance !== false;
+
+      if (projectId) {
+        const { data: project, error: projectError } = await supabase
+          .from('projects')
+          .select('id')
+          .eq('id', projectId)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (projectError) return errorResponse(req, projectError.message, 500);
+        if (!project) return errorResponse(req, 'Project not found', 404);
+      }
 
       // Generate a secure random token
       const token = crypto.randomUUID() + '-' + crypto.randomUUID();
@@ -278,7 +295,8 @@ Deno.serve(async (req: Request) => {
     }
 
     if (req.method === 'DELETE') {
-      const feedId = url.searchParams.get('id');
+      // The Settings page sends the id in the body
+      const feedId = url.searchParams.get('id') || (await req.json().catch(() => null))?.id;
       if (!feedId) return errorResponse(req, 'Feed ID required');
 
       const { error } = await supabase
