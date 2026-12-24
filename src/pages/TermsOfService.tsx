@@ -12,7 +12,7 @@ export default function TermsOfService() {
     <div className="min-h-screen bg-[#0d1117] text-white">
       <NavBar />
 
-      <main id="main-content" className="px-6 pt-24 pb-20 max-w-3xl mx-auto">
+      <main id="main-content" className="px-6 pt-10 sm:pt-14 pb-20 max-w-3xl mx-auto">
         <h1 className="text-4xl font-bold tracking-tight mb-2">Terms of Service</h1>
         <p className="text-sm text-gray-400 mb-10">Last updated: April 26, 2026</p>
 
@@ -60,7 +60,7 @@ export default function TermsOfService() {
           <section>
             <h2 className="text-xl font-semibold text-white mb-3">4. Acceptable Use</h2>
             <p className="mb-3">You agree to use the Service only for lawful purposes. You must not:</p>
-            <ul className="list-disc list-inside mt-2 space-y-1 text-gray-400">
+            <ul className="list-disc list-outside pl-5 mt-2 space-y-1 text-gray-400">
               <li>Scrape, crawl, or otherwise harvest data from the Service using automated means</li>
               <li>Misuse, redistribute, or resell funder data obtained through the Service</li>
               <li>Attempt to reverse-engineer or extract our underlying matching algorithms or databases</li>

@@ -562,7 +562,7 @@ export default function Results() {
             <div className="mt-4 mb-4 bg-[#0f1d2e] border border-[#1f3a5f] rounded-2xl p-4">
               <p className="text-sm font-semibold text-blue-300">Peer nonprofits identified</p>
               <p className="text-xs text-gray-400 mt-1">
-                These organizations share a similar mission, geography, and budget. Results below show funders that have historically supported them.
+                Funders below have supported these organizations.
               </p>
               <div className="flex flex-wrap gap-2 mt-3">
                 {suggestedPeers.map((peer) => (
@@ -639,6 +639,7 @@ export default function Results() {
               <button
                 key={key}
                 onClick={() => { setGrantSizeFilter(key); setCurrentPage(1); }}
+                aria-pressed={grantSizeFilter === key}
                 className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
                   grantSizeFilter === key
                     ? 'bg-blue-600 border-blue-500 text-white font-semibold'
@@ -648,19 +649,24 @@ export default function Results() {
                 {label}
               </button>
             ))}
-            <span className="text-[#30363d] mx-1">|</span>
+            <span className="hidden sm:block w-px h-5 bg-[#30363d] mx-1" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1">
             <button
               onClick={() => { setHideDAFs(!hideDAFs); setCurrentPage(1); }}
+              aria-pressed={hideDAFs}
               className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
                 hideDAFs
                   ? 'bg-blue-600 border-blue-500 text-white font-semibold'
                   : 'border-[#30363d] text-gray-400 hover:border-gray-500 hover:text-gray-200'
               }`}
             >
-              Hide DAFs <GlossaryTooltip term="DAF" />
+              Hide DAFs
             </button>
+            <GlossaryTooltip term="DAF" />
+            </span>
             <button
               onClick={() => { setHideUniversities(!hideUniversities); setCurrentPage(1); }}
+              aria-pressed={hideUniversities}
               className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
                 hideUniversities
                   ? 'bg-blue-600 border-blue-500 text-white font-semibold'
@@ -745,7 +751,7 @@ export default function Results() {
                 <p className="mb-4 text-sm">Try a different grant size filter or view all results.</p>
                 <button
                   onClick={() => { setGrantSizeFilter('any'); setCurrentPage(1); }}
-                  className="bg-white text-gray-900 font-semibold px-6 py-3 rounded-xl hover:bg-gray-100 transition-colors"
+                  className="cta-primary bg-white text-gray-900 font-semibold px-6 py-3 rounded-xl hover:bg-gray-100 transition-colors"
                 >
                   Show All Sizes
                 </button>
@@ -760,10 +766,10 @@ export default function Results() {
                 ) : (
                   <>
                     <p className="text-2xl mb-3">No funders found</p>
-                    <p className="mb-4 text-sm">The database may be empty. Run the ingestion script first.</p>
+                    <p className="mb-4 text-sm">Try a broader location, or describe your mission in different words.</p>
                     <button
                       onClick={() => navigate('/mission', { state: { mission, locationServed, keywords, budgetBand } })}
-                      className="bg-white text-gray-900 font-semibold px-6 py-3 rounded-xl hover:bg-gray-100 transition-colors"
+                      className="cta-primary bg-white text-gray-900 font-semibold px-6 py-3 rounded-xl hover:bg-gray-100 transition-colors"
                     >
                       Update Mission
                     </button>
@@ -787,8 +793,8 @@ export default function Results() {
                 <div key={funder.id} className="bg-[#161b22] border border-[#30363d] rounded-2xl p-6">
                   <div className="flex items-start gap-3 mb-3">
                     <span className="text-blue-400 font-bold text-lg">#{globalIndex + 1}</span>
-                    <div className="flex-1">
-                      <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <h2 className="text-xl font-bold">{funder.name}</h2>
                         {scorePercent !== null && (
                           <span className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full whitespace-nowrap ${scorePercent >= 80 ? 'bg-green-900/40 text-green-400' : scorePercent >= 60 ? 'bg-blue-900/40 text-blue-400' : 'bg-gray-800 text-gray-400'}`}>
@@ -843,7 +849,7 @@ export default function Results() {
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <p className="text-xs text-blue-400 font-semibold">Why this foundation fits</p>
                         {funder.limited_grant_history_data && (
-                          <span className="text-[10px] px-2 py-1 rounded-full bg-amber-900/40 text-amber-300 border border-amber-800">
+                          <span className="text-xs px-2 py-1 rounded-full bg-amber-900/40 text-amber-300 border border-amber-800">
                             Limited grant history data
                           </span>
                         )}
@@ -923,7 +929,7 @@ export default function Results() {
                     </a>
                   </div>
 
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {funder.contact_email && (
                       <button
                         onClick={() => copyEmail(funder.contact_email!, funder.id)}
@@ -947,7 +953,7 @@ export default function Results() {
                         logResultSignal('result_view_details', funder);
                         navigate(`/funder/${funder.id}`, { state: { funder, mission, keywords, budgetBand } });
                       }}
-                      className="inline-flex items-center gap-2 bg-white text-gray-900 font-semibold rounded-xl px-4 py-2 min-h-[44px] text-sm hover:bg-gray-100 transition-colors ml-auto"
+                      className="inline-flex items-center gap-2 cta-primary bg-white text-gray-900 font-semibold rounded-xl px-4 py-2 min-h-[44px] text-sm hover:bg-gray-100 transition-colors ml-auto"
                     >
                       View Details
                       <ChevronRight size={14} />

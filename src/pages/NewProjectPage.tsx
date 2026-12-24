@@ -308,7 +308,7 @@ export default function NewProjectPage() {
     return (
       <>
         <NavBar />
-        <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 flex items-center justify-center">
+        <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 flex items-center justify-center">
           <div className="text-gray-400">Loading...</div>
         </main>
       </>
@@ -318,14 +318,13 @@ export default function NewProjectPage() {
   return (
     <>
       <NavBar />
-      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 sm:px-6 lg:px-8 pb-12">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 sm:px-6 lg:px-8 pb-12">
         <div className="max-w-2xl mx-auto">
           {/* Header */}
           <div className="mb-8 flex items-start justify-between gap-4 flex-wrap">
             <div>
-              <p className="text-[11px] font-semibold tracking-wider text-blue-500 mb-2">NEW PROJECT · STRUCTURED FORM</p>
+              <p className="text-xs font-semibold tracking-wider text-blue-500 mb-2">NEW PROJECT · STRUCTURED FORM</p>
               <h1 className="text-3xl font-bold text-white mb-2">Create a new project</h1>
-              <p className="text-gray-400 text-sm">Same fields, in a single form. You can switch back to chat anytime.</p>
             </div>
             {/* FM-IC-PRJ-003: escape hatch into conversational setup */}
             <button

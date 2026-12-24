@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, Save, Loader, Users, RefreshCw, Plus, Download, Upload, X, CheckCircle, Clock, AlertTriangle, ExternalLink, Trash2, ClipboardList, Calendar, Paperclip, Sparkles, ChevronDown } from 'lucide-react';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { ArrowLeft, Save, Loader, Users, RefreshCw, Plus, Download, Upload, X, CheckCircle, Clock, AlertTriangle, ExternalLink, Trash2, ClipboardList, Calendar, Paperclip, Sparkles, ChevronDown, Circle, Check } from 'lucide-react';
+import ScrollRegion from '../components/ScrollRegion';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
@@ -966,8 +967,7 @@ export default function ProjectWorkspace() {
   };
 
   // CSV Import
-  const handleCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const readCsvFile = (file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -1172,11 +1172,19 @@ export default function ProjectWorkspace() {
     }
   };
 
+  // On a phone the later tabs start off-screen; bring the open one into view.
+  const tabsRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = tabsRef.current;
+    const tab = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && tab) nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - 16;
+  }, [activeTab, projectLoading, loading]);
+
   if (loading || projectLoading) {
-    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 flex items-center justify-center"><Loader className="animate-spin text-gray-400" size={24} /></main></>);
+    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 flex items-center justify-center"><Loader className="animate-spin text-gray-400" size={24} /></main></>);
   }
   if (!project) {
-    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 flex items-center justify-center"><div className="text-gray-400">Project not found</div></main></>);
+    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 flex items-center justify-center"><div className="text-gray-400">Project not found</div></main></>);
   }
 
   const getStatusById = (statusId: string) => pipelineStatuses.find(s => s.id === statusId);
@@ -1184,15 +1192,15 @@ export default function ProjectWorkspace() {
   return (
     <>
       <NavBar />
-      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 sm:px-6 lg:px-8 pb-12">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 sm:px-6 lg:px-8 pb-12">
         <div className="max-w-6xl mx-auto">
           {/* Header */}
-          <div className="flex items-start gap-4 mb-8">
-            <button onClick={() => navigate('/dashboard')} className="flex items-center justify-center w-10 h-10 rounded-lg hover:bg-[#161b22] transition-colors text-gray-400 hover:text-white">
+          <div className="flex items-start gap-2 sm:gap-4 mb-6">
+            <button onClick={() => navigate('/dashboard')} aria-label="Back to projects" className="shrink-0 flex items-center justify-center w-10 h-10 rounded-lg hover:bg-[#161b22] transition-colors text-gray-400 hover:text-white">
               <ArrowLeft size={20} />
             </button>
-            <div className="flex-1">
-              <h1 className="text-3xl font-bold text-white">{project.name}</h1>
+            <div className="flex-1 min-w-0">
+              <h1 className="text-2xl sm:text-3xl font-bold text-white wrap-break-word">{project.name}</h1>
               {project.description && <p className="text-gray-400 mt-2">{project.description}</p>}
               {!isOwner && !trackerLoading && (
                 <p className="text-sm text-gray-400 mt-2">
@@ -1205,11 +1213,12 @@ export default function ProjectWorkspace() {
           {error && <div role="alert" aria-live="polite" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{friendlyError(error)}</div>}
 
           {/* Tabs */}
-          <div className="mb-8 overflow-x-auto">
-            <div className="flex gap-2 border-b border-[#30363d] pb-4 min-w-max sm:min-w-0">
+          <nav ref={tabsRef} aria-label="Project sections" className="mb-6 overflow-x-auto">
+            <div className="flex gap-1 sm:gap-2 border-b border-[#30363d] pb-4 min-w-max sm:min-w-0">
               {(['matches', 'tracker', 'calendar', 'peers', ...(isOwner ? ['settings'] : [])] as TabType[]).map(tab => (
                 <button key={tab} onClick={() => handleTabChange(tab)}
-                  className={`px-4 py-2 rounded-lg font-medium transition-colors whitespace-nowrap capitalize ${activeTab === tab ? 'bg-blue-600/20 text-blue-400 border border-blue-500' : 'text-gray-400 hover:text-white'}`}>
+                  aria-current={activeTab === tab ? 'page' : undefined}
+                  className={`px-3 sm:px-4 py-2 rounded-lg font-medium transition-colors whitespace-nowrap capitalize border ${activeTab === tab ? 'bg-blue-600/20 text-blue-400 border-blue-500' : 'border-transparent text-gray-400 hover:text-white'}`}>
                   {tab}
                   {tab === 'tracker' && trackedGrants.length > 0 && (
                     <span className="ml-2 text-xs bg-[#30363d] text-gray-300 px-1.5 py-0.5 rounded-full">{trackedGrants.length}</span>
@@ -1217,7 +1226,7 @@ export default function ProjectWorkspace() {
                 </button>
               ))}
             </div>
-          </div>
+          </nav>
 
           {/* MATCHES TAB */}
           {activeTab === 'matches' && (
@@ -1239,48 +1248,53 @@ export default function ProjectWorkspace() {
               ) : computing ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <Loader className="animate-spin text-blue-400 mx-auto mb-3" size={24} />
-                  <p className="text-gray-400 mb-2">Computing matches...</p>
-                  <p className="text-gray-400 text-sm">This may take a moment as we analyze funder compatibility.</p>
+                  <p className="text-gray-400">Computing matches...</p>
                 </div>
               ) : matches.length === 0 ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
-                  <p className="text-gray-400 mb-2">No matches computed yet.</p>
-                  {isOwner && <p className="text-gray-400 text-sm">Click "Compute Matches" above or update your project criteria in Settings.</p>}
+                  <p className="text-gray-400">No matches yet.</p>
                 </div>
               ) : (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
-                  <div className="overflow-x-auto">
+                  <ScrollRegion label="Matched funders">
                     <table className="w-full">
                       <thead className="bg-[#0d1117] border-b border-[#30363d]">
                         <tr>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Funder</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Match</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Peers</th>
-                          <th className="px-6 py-3 text-right text-xs font-medium text-gray-400 uppercase">Action</th>
+                          <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Funder</th>
+                          <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Match</th>
+                          <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Funds peers</th>
+                          <th className="px-3 sm:px-6 py-3 text-right text-xs font-medium text-gray-400 uppercase">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#30363d]">
                         {matches.map(m => (
                           <tr key={m.id} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => navigate(`/funder/${m.funder_ein}`)}>
-                            <td className="px-6 py-4 text-white">{m.funder_name || m.funder_ein}</td>
-                            <td className="px-6 py-4">
+                            <td className="px-3 sm:px-6 py-4"><Link to={`/funder/${m.funder_ein}`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:text-blue-300 hover:underline font-medium">{m.funder_name || m.funder_ein}</Link></td>
+                            <td className="px-3 sm:px-6 py-4">
                               <span className={`text-xs font-medium px-2 py-1 rounded-full ${Number(m.match_score) >= 70 ? 'bg-green-900/30 text-green-400' : Number(m.match_score) >= 40 ? 'bg-yellow-900/30 text-yellow-400' : 'bg-gray-800 text-gray-400'}`}>
                                 {Math.round(Number(m.match_score))}%
                               </span>
                             </td>
-                            <td className="px-6 py-4 text-gray-400">{m.gives_to_peers ? 'Yes' : '—'}</td>
-                            <td className="px-6 py-4 text-right">
-                              <button onClick={(e) => { e.stopPropagation(); handleSaveFunder(m.funder_ein, m.funder_name || m.funder_ein); }}
-                                disabled={!canEdit || trackedGrants.some(tg => tg.funder_ein === m.funder_ein)}
-                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-sm text-sm font-medium transition-colors">
-                                {trackedGrants.some(tg => tg.funder_ein === m.funder_ein) ? 'Tracked' : 'Track'}
-                              </button>
+                            <td className="px-3 sm:px-6 py-4 text-gray-400">{m.gives_to_peers
+                              ? <><Users size={16} className="text-green-400" aria-hidden="true" /><span className="sr-only">Yes</span></>
+                              : <><span aria-hidden="true">—</span><span className="sr-only">No</span></>}</td>
+                            <td className="px-3 sm:px-6 py-4 text-right">
+                              {trackedGrants.some(tg => tg.funder_ein === m.funder_ein) ? (
+                                <span className="inline-flex items-center gap-1.5 text-sm text-green-400"><Check size={14} aria-hidden="true" /> Tracked</span>
+                              ) : (
+                                <button onClick={(e) => { e.stopPropagation(); handleSaveFunder(m.funder_ein, m.funder_name || m.funder_ein); }}
+                                  disabled={!canEdit}
+                                  aria-label={`Track ${m.funder_name || m.funder_ein}`}
+                                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-sm text-sm font-medium transition-colors">
+                                  Track
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollRegion>
                 </div>
               )}
             </div>
@@ -1322,19 +1336,19 @@ export default function ProjectWorkspace() {
               {trackedGrants.length > 0 && (
                 <div className="flex flex-wrap items-end gap-3 mb-4 p-3 bg-[#0d1117] border border-[#30363d] rounded-lg">
                   <div>
-                    <label htmlFor="tracker-deadline-from" className="block text-[11px] uppercase tracking-wider text-gray-400 mb-1">Deadline from</label>
+                    <label htmlFor="tracker-deadline-from" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">Deadline from</label>
                     <input id="tracker-deadline-from" type="date" value={trackerDeadlineFrom}
                       onChange={(e) => setTrackerDeadlineFrom(e.target.value)}
                       className="bg-[#161b22] border border-[#30363d] rounded-sm px-2 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500" />
                   </div>
                   <div>
-                    <label htmlFor="tracker-deadline-to" className="block text-[11px] uppercase tracking-wider text-gray-400 mb-1">Deadline to</label>
+                    <label htmlFor="tracker-deadline-to" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">Deadline to</label>
                     <input id="tracker-deadline-to" type="date" value={trackerDeadlineTo}
                       onChange={(e) => setTrackerDeadlineTo(e.target.value)}
                       className="bg-[#161b22] border border-[#30363d] rounded-sm px-2 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500" />
                   </div>
                   <div>
-                    <label htmlFor="tracker-status" className="block text-[11px] uppercase tracking-wider text-gray-400 mb-1">Status</label>
+                    <label htmlFor="tracker-status" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">Status</label>
                     <select id="tracker-status" value={trackerStatusFilter}
                       onChange={(e) => setTrackerStatusFilter(e.target.value)}
                       className="bg-[#161b22] border border-[#30363d] rounded-sm px-2 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500">
@@ -1345,7 +1359,7 @@ export default function ProjectWorkspace() {
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="tracker-sort" className="block text-[11px] uppercase tracking-wider text-gray-400 mb-1">Sort</label>
+                    <label htmlFor="tracker-sort" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">Sort</label>
                     <select id="tracker-sort" value={trackerSort}
                       onChange={(e) => setTrackerSort(e.target.value as any)}
                       className="bg-[#161b22] border border-[#30363d] rounded-sm px-2 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500">
@@ -1358,7 +1372,7 @@ export default function ProjectWorkspace() {
                   {(trackerDeadlineFrom || trackerDeadlineTo || trackerStatusFilter !== 'all') && (
                     <button type="button"
                       onClick={() => { setTrackerDeadlineFrom(''); setTrackerDeadlineTo(''); setTrackerStatusFilter('all'); }}
-                      className="text-xs text-blue-400 hover:underline self-end pb-2">Clear</button>
+                      className="text-xs text-blue-400 hover:underline self-end min-h-6 pb-2">Clear filters</button>
                   )}
                 </div>
               )}
@@ -1388,7 +1402,7 @@ export default function ProjectWorkspace() {
                 </div>
               ) : (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
-                  <div className="overflow-x-auto">
+                  <ScrollRegion label="Tracked grants">
                     <table className="w-full">
                       <caption className="sr-only">Tracked grants table</caption>
                       <thead className="bg-[#0d1117] border-b border-[#30363d]">
@@ -1415,7 +1429,7 @@ export default function ProjectWorkspace() {
                           return (
                             <tr key={grant.id} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => openGrantDetail(grant)}>
                               <td className="px-4 py-3">
-                                <div className="text-blue-400 hover:text-blue-300 text-sm font-medium">{grant.funder_name}</div>
+                                <button onClick={e => { e.stopPropagation(); openGrantDetail(grant); }} className="block text-left text-blue-400 hover:text-blue-300 hover:underline text-sm font-medium">{grant.funder_name}</button>
                                 {grant.grant_title && <div className="text-xs text-gray-400 mt-0.5">{grant.grant_title}</div>}
                               </td>
                               <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
@@ -1430,7 +1444,7 @@ export default function ProjectWorkspace() {
                                     onChange={e => handleUpdateGrantStatus(grant.id, e.target.value)}
                                     disabled={!canEdit}
                                     className="bg-transparent border-0 text-sm text-white focus:outline-hidden cursor-pointer"
-                                    aria-label="Grant status"
+                                    aria-label={`Status of ${grant.funder_name}`}
                                   >
                                     {pipelineStatuses.map(s => (
                                       <option key={s.id} value={s.id} className="bg-[#0d1117] text-white">{s.name}</option>
@@ -1451,20 +1465,20 @@ export default function ProjectWorkspace() {
                               <td className="px-4 py-3 text-right" onClick={e => e.stopPropagation()}>
                                 <div className="flex items-center justify-end gap-1">
                                   {isOwner && (
-                                    <button onClick={() => handleGenerateDraft(grant)} className="p-1.5 text-gray-400 hover:text-purple-400 transition-colors" title="Generate AI Draft">
+                                    <button onClick={() => handleGenerateDraft(grant)} className="p-1.5 text-gray-400 hover:text-purple-400 transition-colors" title="Generate AI Draft" aria-label={`Generate AI draft for ${grant.funder_name}`}>
                                       <Sparkles size={14} />
                                     </button>
                                   )}
-                                  <button onClick={() => openGrantDetail(grant)} className="p-1.5 text-gray-400 hover:text-green-400 transition-colors" title="Tasks & Details">
+                                  <button onClick={() => openGrantDetail(grant)} className="p-1.5 text-gray-400 hover:text-green-400 transition-colors" title="Tasks & Details" aria-label={`Tasks and details for ${grant.funder_name}`}>
                                     <ClipboardList size={14} />
                                   </button>
                                   {grant.funder_ein && (
-                                    <button onClick={() => navigate(`/funder/${grant.funder_ein}`)} className="p-1.5 text-gray-400 hover:text-blue-400 transition-colors" title="View funder">
+                                    <button onClick={() => navigate(`/funder/${grant.funder_ein}`)} className="p-1.5 text-gray-400 hover:text-blue-400 transition-colors" title="View funder" aria-label={`View ${grant.funder_name}`}>
                                       <ExternalLink size={14} />
                                     </button>
                                   )}
                                   {canEdit && (
-                                    <button onClick={() => handleDeleteGrant(grant.id)} className="p-1.5 text-gray-400 hover:text-red-400 transition-colors" title="Remove">
+                                    <button onClick={() => handleDeleteGrant(grant.id)} className="p-1.5 text-gray-400 hover:text-red-400 transition-colors" title="Remove" aria-label={`Remove ${grant.funder_name}`}>
                                       <Trash2 size={14} />
                                     </button>
                                   )}
@@ -1475,7 +1489,7 @@ export default function ProjectWorkspace() {
                         })}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollRegion>
                 </div>
               )}
             </div>
@@ -1497,41 +1511,42 @@ export default function ProjectWorkspace() {
               {peersLoading ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <Loader className="animate-spin text-blue-400 mx-auto mb-3" size={24} />
-                  <p className="text-gray-400 mb-2">Finding peer organizations...</p>
-                  <p className="text-gray-400 text-sm">Analyzing grant records to find nonprofits with similar missions.</p>
+                  <p className="text-gray-400">Finding nonprofits with similar missions...</p>
                 </div>
               ) : peers.length === 0 ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <Users size={32} className="mx-auto text-gray-400 mb-3" />
                   <p className="text-gray-400 mb-2">No peer organizations found.</p>
-                  {isOwner && <p className="text-gray-400 text-sm">Try updating your project description and location in Settings, then click "Refresh Peers".</p>}
+                  {isOwner && <p className="text-gray-400 text-sm">Add a fuller description or location in Settings, then refresh.</p>}
                 </div>
               ) : (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
-                  <div className="overflow-x-auto">
+                  <ScrollRegion label="Peer organizations">
                     <table className="w-full">
                       <thead className="bg-[#0d1117] border-b border-[#30363d]">
                         <tr>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Organization</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">State</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Category</th>
-                          <th className="px-6 py-3 text-right text-xs font-medium text-gray-400 uppercase">Funders</th>
+                          <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Organization</th>
+                          <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">State</th>
+                          <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase">Category</th>
+                          <th className="px-3 sm:px-6 py-3 text-right text-xs font-medium text-gray-400 uppercase">Funders</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#30363d]">
                         {peers.map((peer, idx) => (
                           <tr key={peer.ein || `peer-${idx}`} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => peer.ein && navigate(`/recipient/${peer.ein}`)}>
-                            <td className="px-6 py-4 text-blue-400 hover:text-blue-300 font-medium text-sm">{peer.name}</td>
-                            <td className="px-6 py-4 text-gray-400 text-sm">{peer.state || '—'}</td>
-                            <td className="px-6 py-4 text-gray-400 text-sm">
+                            <td className="px-3 sm:px-6 py-4 text-sm">{peer.ein
+                              ? <Link to={`/recipient/${peer.ein}`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:text-blue-300 hover:underline font-medium">{peer.name}</Link>
+                              : <span className="text-gray-200 font-medium">{peer.name}</span>}</td>
+                            <td className="px-3 sm:px-6 py-4 text-gray-400 text-sm">{peer.state || '—'}</td>
+                            <td className="px-3 sm:px-6 py-4 text-gray-400 text-sm">
                               {NTEE_CATEGORIES.find(c => peer.ntee_code?.startsWith(c.code))?.label || peer.ntee_code || '—'}
                             </td>
-                            <td className="px-6 py-4 text-right text-gray-300 text-sm">{peer.shared_funders ?? '—'}</td>
+                            <td className="px-3 sm:px-6 py-4 text-right text-gray-300 text-sm">{peer.shared_funders ?? '—'}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollRegion>
                 </div>
               )}
             </div>
@@ -1540,8 +1555,8 @@ export default function ProjectWorkspace() {
           {/* CALENDAR TAB */}
           {activeTab === 'calendar' && (
             <div>
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-lg font-semibold text-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                <h2 className="text-lg font-semibold text-white" aria-live="polite">
                   {calendarDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                 </h2>
                 <div className="flex gap-2">
@@ -1563,8 +1578,7 @@ export default function ProjectWorkspace() {
               {trackedGrants.length === 0 ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <Calendar size={32} className="mx-auto text-gray-400 mb-3" />
-                  <p className="text-gray-400 mb-2">No tracked grants yet.</p>
-                  <p className="text-gray-400 text-sm mb-4">Add grants to the tracker tab to see deadlines on the calendar.</p>
+                  <p className="text-gray-400 mb-4">Deadlines of tracked grants show up here.</p>
                   <button onClick={() => handleTabChange('tracker')}
                     className="inline-block px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
                     Go to Tracker
@@ -1573,7 +1587,7 @@ export default function ProjectWorkspace() {
               ) : (
                 <div className="space-y-6">
                   {/* Calendar Grid */}
-                  <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6">
+                  <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-2 sm:p-6">
                     <div className="grid grid-cols-7 gap-1 mb-4">
                       {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
                         <div key={day} className="text-center text-xs font-semibold text-gray-400 py-2">
@@ -1630,19 +1644,23 @@ export default function ProjectWorkspace() {
                             return deadlineDate.toISOString().split('T')[0] === dateStr;
                           });
 
+                          const isToday = day.fullDate.toDateString() === new Date().toDateString();
+
                           return (
                             <div key={idx}
-                              className={`min-h-24 p-2 border border-[#30363d] rounded-lg text-xs ${day.isCurrentMonth ? 'bg-[#0d1117]' : 'bg-[#0d1117]/50'}`}>
-                              <div className={`font-semibold mb-1 ${day.isCurrentMonth ? 'text-white' : 'text-gray-600'}`}>
+                              className={`min-w-0 min-h-14 sm:min-h-24 p-1 sm:p-2 border rounded-lg text-xs ${isToday ? 'border-blue-500' : 'border-[#30363d]'} ${day.isCurrentMonth ? 'bg-[#0d1117]' : 'bg-[#0d1117]/50'}`}>
+                              <div className={`mb-1 ${isToday ? 'inline-flex items-center justify-center w-6 h-6 rounded-full bg-blue-600 text-white font-bold' : `font-semibold ${day.isCurrentMonth ? 'text-white' : 'text-gray-600'}`}`}
+                                aria-current={isToday ? 'date' : undefined}>
                                 {day.date}
                               </div>
                               <div className="space-y-1">
                                 {grantsForDay.map(grant => (
                                   <button key={grant.id}
                                     onClick={() => openGrantDetail(grant)}
-                                    className="block w-full text-left px-1.5 py-0.5 bg-blue-900/40 text-blue-200 rounded-sm hover:bg-blue-900/60 transition-colors truncate border border-blue-800/50">
-                                    <span className="inline-block w-1.5 h-1.5 bg-blue-400 rounded-full mr-1"></span>
-                                    {grant.funder_name || 'Grant'}
+                                    title={`${grant.funder_name || 'Grant'} deadline`}
+                                    className="block w-full min-h-6 text-left px-1.5 py-0.5 bg-blue-900/40 text-blue-200 rounded-sm hover:bg-blue-900/60 transition-colors truncate border border-blue-800/50">
+                                    <span className="sm:hidden block mx-auto w-2 h-2 bg-blue-400 rounded-full" aria-hidden="true" />
+                                    <span className="sr-only sm:not-sr-only">{grant.funder_name || 'Grant'}</span>
                                   </button>
                                 ))}
                               </div>
@@ -1653,20 +1671,30 @@ export default function ProjectWorkspace() {
                     </div>
                   </div>
 
-                  {/* Legend and Subscribe Button */}
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4 text-sm text-gray-400">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-block w-1.5 h-1.5 bg-blue-400 rounded-full"></span>
-                        <span>Grant deadline</span>
-                      </div>
-                    </div>
-                    {isOwner && (
-                      <button onClick={() => navigate(`/projects/${id}/settings`)}
-                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
-                        Calendar Settings
-                      </button>
-                    )}
+                  {/* A phone's day cells only fit a dot, so name the month's deadlines here. */}
+                  <ul className="sm:hidden space-y-2">
+                    {trackedGrants
+                      .filter(g => {
+                        if (!g.deadline) return false;
+                        const d = new Date(g.deadline);
+                        return d.getUTCFullYear() === calendarDate.getFullYear() && d.getUTCMonth() === calendarDate.getMonth();
+                      })
+                      .sort((a, b) => a.deadline!.localeCompare(b.deadline!))
+                      .map(g => (
+                        <li key={g.id}>
+                          <button onClick={() => openGrantDetail(g)} className="w-full flex items-center gap-3 p-3 text-left bg-[#161b22] border border-[#30363d] rounded-lg">
+                            <span className="shrink-0 text-xs font-semibold text-blue-400">{new Date(g.deadline!).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span>
+                            <span className="text-sm text-white truncate">{g.funder_name || 'Grant'}</span>
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+
+                  <div className="flex justify-end">
+                    <button onClick={() => navigate('/settings?tab=calendar')}
+                      className="flex items-center gap-2 px-4 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors">
+                      <Calendar size={14} /> Add to my calendar app
+                    </button>
                   </div>
                 </div>
               )}
@@ -1683,13 +1711,13 @@ export default function ProjectWorkspace() {
                 <h2 className="text-lg font-semibold text-white mb-4">Basic Information</h2>
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Project Name</label>
-                    <input type="text" value={editName} onChange={e => setEditName(e.target.value)}
+                    <label htmlFor="project-name" className="block text-sm font-medium text-gray-300 mb-1">Project Name</label>
+                    <input id="project-name" type="text" value={editName} onChange={e => setEditName(e.target.value)}
                       className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-4 py-2 text-white focus:outline-hidden focus:border-blue-500" />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Description</label>
-                    <textarea value={editDesc} onChange={e => setEditDesc(e.target.value)} rows={3}
+                    <label htmlFor="project-description" className="block text-sm font-medium text-gray-300 mb-1">Description</label>
+                    <textarea id="project-description" value={editDesc} onChange={e => setEditDesc(e.target.value)} rows={3}
                       className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-4 py-2 text-white focus:outline-hidden focus:border-blue-500" />
                   </div>
                 </div>
@@ -1741,14 +1769,14 @@ export default function ProjectWorkspace() {
                 <h2 className="text-lg font-semibold text-white mb-4">Grant Size Range</h2>
                 <div className="flex gap-4 items-center">
                   <div className="flex-1">
-                    <label className="block text-xs text-gray-400 mb-1">Minimum</label>
-                    <input type="number" value={editBudgetMin} onChange={e => setEditBudgetMin(e.target.value)} placeholder="e.g. 10000"
+                    <label htmlFor="grant-min" className="block text-xs text-gray-400 mb-1">Minimum</label>
+                    <input id="grant-min" type="number" value={editBudgetMin} onChange={e => setEditBudgetMin(e.target.value)} placeholder="e.g. 10000"
                       className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
                   </div>
                   <span className="text-gray-400 pt-4">to</span>
                   <div className="flex-1">
-                    <label className="block text-xs text-gray-400 mb-1">Maximum</label>
-                    <input type="number" value={editBudgetMax} onChange={e => setEditBudgetMax(e.target.value)} placeholder="e.g. 500000"
+                    <label htmlFor="grant-max" className="block text-xs text-gray-400 mb-1">Maximum</label>
+                    <input id="grant-max" type="number" value={editBudgetMax} onChange={e => setEditBudgetMax(e.target.value)} placeholder="e.g. 500000"
                       className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
                   </div>
                 </div>
@@ -1771,7 +1799,7 @@ export default function ProjectWorkspace() {
                           <div className="flex flex-col">
                             <span className="text-sm font-medium text-white">{status.name}</span>
                             <span className="text-xs text-gray-400">
-                              {status.is_default ? 'Default' : 'Custom'}{status.is_terminal ? ' • Terminal' : ''}
+                              {status.is_default ? 'Default' : 'Custom'}{status.is_terminal ? ' · Final' : ''}
                             </span>
                           </div>
                         </div>
@@ -1781,6 +1809,7 @@ export default function ProjectWorkspace() {
                             disabled={saving}
                             className="p-1 hover:bg-red-600/20 rounded-sm text-red-500 hover:text-red-400 disabled:opacity-50 transition-colors"
                             title="Delete status"
+                            aria-label={`Delete status ${status.name}`}
                           >
                             <Trash2 size={16} />
                           </button>
@@ -1804,8 +1833,9 @@ export default function ProjectWorkspace() {
                 ) : (
                   <div className="p-4 bg-[#0d1117] border border-[#30363d] rounded-lg space-y-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">Status Name</label>
+                      <label htmlFor="status-name" className="block text-sm font-medium text-gray-300 mb-2">Status Name</label>
                       <input
+                        id="status-name"
                         type="text"
                         value={newStatusName}
                         onChange={e => setNewStatusName(e.target.value)}
@@ -1815,7 +1845,7 @@ export default function ProjectWorkspace() {
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">Color</label>
+                      <p className="block text-sm font-medium text-gray-300 mb-2">Color</p>
                       <div className="flex gap-2 flex-wrap">
                         {[
                           { color: '#3b82f6', name: 'Blue' },
@@ -1835,7 +1865,11 @@ export default function ProjectWorkspace() {
                             }`}
                             style={{ backgroundColor: color }}
                             title={name}
-                          />
+                            aria-label={name}
+                            aria-pressed={newStatusColor === color}
+                          >
+                            {newStatusColor === color && <Check size={14} className="mx-auto text-black" aria-hidden="true" />}
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -1847,7 +1881,7 @@ export default function ProjectWorkspace() {
                         onChange={e => setNewStatusIsTerminal(e.target.checked)}
                         className="rounded-sm border-[#30363d] bg-[#0d1117] text-blue-600"
                       />
-                      <span className="text-sm text-gray-300">Is Terminal (grant is done - awarded/rejected)</span>
+                      <span className="text-sm text-gray-300">Final status, such as awarded or declined</span>
                     </label>
 
                     <div className="flex gap-2 pt-2">
@@ -1888,10 +1922,10 @@ export default function ProjectWorkspace() {
       {/* Add Grant Modal */}
       {addGrantOpen && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={() => setAddGrantOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="add-grant-modal-title" className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-lg p-6" onClick={e => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="add-grant-modal-title" className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
-              <h3 id="add-grant-modal-title" className="text-lg font-semibold text-white">Add Grant to Tracker</h3>
-              <button onClick={() => { setAddGrantOpen(false); setAddGrantError(null); }} aria-label="Close dialog" className="text-gray-400 hover:text-white"><X size={20} /></button>
+              <h2 id="add-grant-modal-title" className="text-lg font-semibold text-white">Add Grant to Tracker</h2>
+              <button onClick={() => { setAddGrantOpen(false); setAddGrantError(null); }} aria-label="Close dialog" className="p-1 text-gray-400 hover:text-white"><X size={20} /></button>
             </div>
             {addGrantError && (
               <div role="alert" aria-live="polite" className="mb-3 p-3 bg-red-900/20 border border-red-800 rounded-lg text-red-200 text-sm">
@@ -1900,42 +1934,42 @@ export default function ProjectWorkspace() {
             )}
             <div className="space-y-3">
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Funder Name <span className="text-red-400" aria-hidden="true">*</span><span className="sr-only"> (required)</span></label>
-                <input type="text" required aria-required="true" aria-invalid={!newGrant.funder_name.trim() && addGrantError !== null} value={newGrant.funder_name} onChange={e => setNewGrant(p => ({ ...p, funder_name: e.target.value }))} placeholder="e.g. Ford Foundation"
+                <label className="block text-sm text-gray-400 mb-1" htmlFor="ag-funder">Funder Name <span className="text-red-400" aria-hidden="true">*</span><span className="sr-only"> (required)</span></label>
+                <input id="ag-funder" type="text" required aria-required="true" aria-invalid={!newGrant.funder_name.trim() && addGrantError !== null} value={newGrant.funder_name} onChange={e => setNewGrant(p => ({ ...p, funder_name: e.target.value }))} placeholder="e.g. Ford Foundation"
                   className={"w-full bg-[#0d1117] border rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500 " + (!newGrant.funder_name.trim() && addGrantError ? "border-red-600" : "border-[#30363d]")} />
               </div>
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Grant Title</label>
-                <input type="text" value={newGrant.grant_title} onChange={e => setNewGrant(p => ({ ...p, grant_title: e.target.value }))} placeholder="e.g. Community Innovation Fund 2026"
+                <label htmlFor="ag-title" className="block text-sm text-gray-400 mb-1">Grant Title</label>
+                <input id="ag-title" type="text" value={newGrant.grant_title} onChange={e => setNewGrant(p => ({ ...p, grant_title: e.target.value }))} placeholder="e.g. Community Innovation Fund 2026"
                   className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">Amount</label>
-                  <input type="number" value={newGrant.amount} onChange={e => setNewGrant(p => ({ ...p, amount: e.target.value }))} placeholder="50000"
+                  <label htmlFor="ag-amount" className="block text-sm text-gray-400 mb-1">Amount</label>
+                  <input id="ag-amount" type="number" value={newGrant.amount} onChange={e => setNewGrant(p => ({ ...p, amount: e.target.value }))} placeholder="50000"
                     className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
                 </div>
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">Deadline</label>
-                  <input type="date" value={newGrant.deadline} onChange={e => setNewGrant(p => ({ ...p, deadline: e.target.value }))}
+                  <label htmlFor="ag-deadline" className="block text-sm text-gray-400 mb-1">Deadline</label>
+                  <input id="ag-deadline" type="date" value={newGrant.deadline} onChange={e => setNewGrant(p => ({ ...p, deadline: e.target.value }))}
                     className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
                 </div>
               </div>
               <div>
-                <label className="block text-sm text-gray-400 mb-1">URL</label>
-                <input type="url" value={newGrant.grant_url} onChange={e => setNewGrant(p => ({ ...p, grant_url: e.target.value }))} placeholder="https://..."
+                <label htmlFor="ag-url" className="block text-sm text-gray-400 mb-1">URL</label>
+                <input id="ag-url" type="url" value={newGrant.grant_url} onChange={e => setNewGrant(p => ({ ...p, grant_url: e.target.value }))} placeholder="https://..."
                   className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
               </div>
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Status <span className="text-red-400" aria-hidden="true">*</span><span className="sr-only"> (required)</span></label>
-                <select value={newGrant.status_slug} onChange={e => setNewGrant(p => ({ ...p, status_slug: e.target.value }))}
+                <label className="block text-sm text-gray-400 mb-1" htmlFor="ag-status">Status <span className="text-red-400" aria-hidden="true">*</span><span className="sr-only"> (required)</span></label>
+                <select id="ag-status" value={newGrant.status_slug} onChange={e => setNewGrant(p => ({ ...p, status_slug: e.target.value }))}
                   className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm">
                   {pipelineStatuses.map(s => <option key={s.id} value={s.slug}>{s.name}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Notes</label>
-                <textarea value={newGrant.notes} onChange={e => setNewGrant(p => ({ ...p, notes: e.target.value }))} rows={2}
+                <label htmlFor="ag-notes" className="block text-sm text-gray-400 mb-1">Notes</label>
+                <textarea id="ag-notes" value={newGrant.notes} onChange={e => setNewGrant(p => ({ ...p, notes: e.target.value }))} rows={2}
                   className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
               </div>
               <button onClick={handleAddExternalGrant} disabled={!newGrant.funder_name.trim()}
@@ -1952,18 +1986,18 @@ export default function ProjectWorkspace() {
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={() => setCsvImportOpen(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="csv-import-modal-title" className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-2xl p-6 max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
-              <h3 id="csv-import-modal-title" className="text-lg font-semibold text-white">Import Grants from CSV</h3>
-              <button onClick={() => setCsvImportOpen(false)} aria-label="Close dialog" className="text-gray-400 hover:text-white"><X size={20} /></button>
+              <h2 id="csv-import-modal-title" className="text-lg font-semibold text-white">Import Grants from CSV</h2>
+              <button onClick={() => setCsvImportOpen(false)} aria-label="Close dialog" className="p-1 text-gray-400 hover:text-white"><X size={20} /></button>
             </div>
 
             {csvStep === 1 && (
               <div className="space-y-4">
-                <p className="text-sm text-gray-400">Upload a CSV file with your grant tracking data. We'll help you map columns.</p>
                 <button onClick={downloadCsvTemplate} className="text-sm text-blue-400 hover:text-blue-300 underline">Download CSV Template</button>
-                <div className="border-2 border-dashed border-[#30363d] rounded-lg p-8 text-center">
+                <div onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); readCsvFile(e.dataTransfer.files[0]); }}
+                  className="border-2 border-dashed border-[#30363d] rounded-lg p-8 text-center">
                   <Upload size={32} className="mx-auto text-gray-400 mb-3" />
-                  <p className="text-gray-400 mb-3">Drag and drop your CSV file, or click to browse</p>
-                  <input ref={fileInputRef} type="file" accept=".csv" onChange={handleCsvFile} className="hidden" />
+                  <p className="text-gray-400 mb-3">Drop a CSV here, or</p>
+                  <input ref={fileInputRef} type="file" accept=".csv" onChange={e => readCsvFile(e.target.files?.[0])} className="hidden" />
                   <button onClick={() => fileInputRef.current?.click()}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
                     Choose File
@@ -1974,12 +2008,12 @@ export default function ProjectWorkspace() {
 
             {csvStep === 2 && (
               <div className="space-y-4">
-                <p className="text-sm text-gray-400">{csvData.length} rows found. Review column mapping:</p>
+                <p className="text-sm text-gray-400">{csvData.length} {csvData.length === 1 ? 'row' : 'rows'} found. Check which column fills each field.</p>
                 <div className="grid grid-cols-2 gap-3">
                   {['funder_name', 'grant_title', 'amount', 'deadline', 'status', 'notes', 'url'].map(field => (
                     <div key={field}>
-                      <label className="block text-xs text-gray-400 mb-1 capitalize">{field.replace('_', ' ')}</label>
-                      <select value={csvMapping[field] || ''} onChange={e => setCsvMapping(p => ({ ...p, [field]: e.target.value }))}
+                      <label htmlFor={`csv-${field}`} className="block text-xs text-gray-400 mb-1 capitalize">{field === 'url' ? 'URL' : field.replace('_', ' ')}</label>
+                      <select id={`csv-${field}`} value={csvMapping[field] || ''} onChange={e => setCsvMapping(p => ({ ...p, [field]: e.target.value }))}
                         className="w-full bg-[#0d1117] border border-[#30363d] rounded-sm px-2 py-1.5 text-white text-sm">
                         <option value="">— Skip —</option>
                         {csvData.length > 0 && Object.keys(csvData[0]).map(col => (
@@ -1990,7 +2024,7 @@ export default function ProjectWorkspace() {
                   ))}
                 </div>
                 {csvData.length > 0 && (
-                  <div className="overflow-x-auto border border-[#30363d] rounded-lg max-h-48">
+                  <div tabIndex={0} role="region" aria-label="First rows of your CSV" className="relative overflow-auto border border-[#30363d] rounded-lg max-h-48">
                     <table className="w-full text-xs">
                       <thead className="bg-[#0d1117]">
                         <tr>
@@ -2016,7 +2050,7 @@ export default function ProjectWorkspace() {
                     className="px-4 py-2 bg-[#0d1117] border border-[#30363d] text-gray-300 rounded-lg text-sm">Back</button>
                   <button onClick={handleCsvImport} disabled={!csvMapping.funder_name}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors">
-                    Import {csvData.length} Grants
+                    Import {csvData.length} {csvData.length === 1 ? 'grant' : 'grants'}
                   </button>
                 </div>
               </div>
@@ -2043,10 +2077,10 @@ export default function ProjectWorkspace() {
             <div className="shrink-0 px-5 py-4 border-b border-[#30363d] bg-[#161b22]">
               <div className="flex items-start justify-between">
                 <div className="min-w-0 flex-1 mr-3">
-                  <h3 id="grant-drawer-title" className="text-lg font-semibold text-white truncate">{selectedGrant.funder_name}</h3>
+                  <h2 id="grant-drawer-title" className="text-lg font-semibold text-white truncate">{selectedGrant.funder_name}</h2>
                   {selectedGrant.grant_title && <p className="text-sm text-gray-400 mt-0.5 truncate">{selectedGrant.grant_title}</p>}
                 </div>
-                <button onClick={() => closeDrawer()} aria-label="Close grant details" className="text-gray-400 hover:text-white shrink-0 p-1"><X size={18} /></button>
+                <button onClick={() => closeDrawer()} aria-label="Close grant details" className="text-gray-400 hover:text-white shrink-0 p-2 -m-1"><X size={18} /></button>
               </div>
               {/* Quick status row */}
               <div className="flex items-center gap-3 mt-3">
@@ -2077,21 +2111,21 @@ export default function ProjectWorkspace() {
             <div className="flex-1 overflow-y-auto">
 
               {/* ═══ Section 1: Grant Overview ═══ */}
-              <button onClick={() => setDrawerSection(drawerSection === 'overview' ? '' : 'overview')}
+              <button onClick={() => setDrawerSection(drawerSection === 'overview' ? '' : 'overview')} aria-expanded={drawerSection === 'overview'}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
                 <span>Grant Overview</span>
                 <ChevronDown size={14} className={`transition-transform ${drawerSection === 'overview' ? '' : '-rotate-90'}`} />
               </button>
-              <div className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'overview' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+              <div {...(drawerSection === 'overview' ? {} : { inert: '' })} className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'overview' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-4">
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-0.5">Amount</p>
+                      <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Amount</p>
                       <p className="text-sm text-white font-medium">{fmtCurrency(selectedGrant.amount)}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-0.5">Deadline</p>
+                      <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Deadline</p>
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="text-sm text-white">
                           {selectedGrant.deadline ? new Date(selectedGrant.deadline).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—'}
@@ -2101,7 +2135,7 @@ export default function ProjectWorkspace() {
                             onClick={() => { setDeadlineFetchNote(null); autoFillDeadline(); }}
                             disabled={fetchingDeadline}
                             title="Auto-fill deadline from grant website"
-                            className="flex items-center gap-1 text-[10px] text-blue-400 hover:text-blue-300 disabled:opacity-50 transition-colors"
+                            className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 disabled:opacity-50 transition-colors"
                           >
                             {fetchingDeadline ? (
                               <Loader size={10} className="animate-spin" />
@@ -2113,21 +2147,21 @@ export default function ProjectWorkspace() {
                         )}
                       </div>
                       {deadlineFetchNote && (
-                        <p className="text-[10px] text-gray-400 mt-0.5">{deadlineFetchNote}</p>
+                        <p className="text-xs text-gray-400 mt-0.5">{deadlineFetchNote}</p>
                       )}
                     </div>
                     <div>
-                      <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-0.5">Project</p>
+                      <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Project</p>
                       <p className="text-sm text-white truncate">{project?.name || '—'}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-0.5">Source</p>
+                      <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Source</p>
                       <p className="text-sm text-gray-300 capitalize">{selectedGrant.source || 'manual'}</p>
                     </div>
                   </div>
                   {selectedGrant.grant_url && (
                     <div>
-                      <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-0.5">Grant URL</p>
+                      <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Grant URL</p>
                       <a href={selectedGrant.grant_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 text-sm truncate block flex items-center gap-1">
                         {selectedGrant.grant_url.replace(/^https?:\/\//, '').split('/')[0]}
                         <ExternalLink size={11} />
@@ -2135,8 +2169,9 @@ export default function ProjectWorkspace() {
                     </div>
                   )}
                   <div>
-                    <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">Notes</p>
+                    <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Notes</p>
                     <textarea
+                      aria-label="Notes"
                       value={selectedGrant.notes || ''}
                       readOnly={!canEdit}
                       onChange={e => setSelectedGrant(prev => prev ? { ...prev, notes: e.target.value } : prev)}
@@ -2151,19 +2186,19 @@ export default function ProjectWorkspace() {
               </div>
 
               {/* ═══ Section 2: Tasks ═══ */}
-              <button onClick={() => setDrawerSection(drawerSection === 'tasks' ? '' : 'tasks')}
+              <button onClick={() => setDrawerSection(drawerSection === 'tasks' ? '' : 'tasks')} aria-expanded={drawerSection === 'tasks'}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
                 <span className="flex items-center gap-2">
                   Tasks
                   {grantTasks.length > 0 && (
-                    <span className="text-[10px] font-normal bg-[#30363d] text-gray-300 rounded-full px-1.5 py-0.5">
+                    <span className="text-xs font-normal bg-[#30363d] text-gray-300 rounded-full px-1.5 py-0.5">
                       {grantTasks.filter(t => t.status !== 'done').length} open
                     </span>
                   )}
                 </span>
                 <ChevronDown size={14} className={`transition-transform ${drawerSection === 'tasks' ? '' : '-rotate-90'}`} />
               </button>
-              <div className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'tasks' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+              <div {...(drawerSection === 'tasks' ? {} : { inert: '' })} className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'tasks' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-3">
                   {grantTasks.length === 0 && <p className="text-xs text-gray-400">No tasks yet.{canEdit && ' Add one below.'}</p>}
@@ -2172,8 +2207,8 @@ export default function ProjectWorkspace() {
                       <button onClick={() => handleToggleTask(task.id, task.status)}
                         disabled={!canEdit && task.assignee_user_id !== user?.id}
                         aria-label={task.status === 'done' ? `Reopen ${task.title}` : `Finish ${task.title}`}
-                        className={`mt-0.5 shrink-0 ${task.status === 'done' ? 'text-green-400' : 'text-gray-400 hover:text-gray-300'}`}>
-                        <CheckCircle size={15} />
+                        className={`-m-0.5 p-1 shrink-0 ${task.status === 'done' ? 'text-green-400' : 'text-gray-400 hover:text-gray-300'}`}>
+                        {task.status === 'done' ? <CheckCircle size={18} /> : <Circle size={18} />}
                       </button>
                       <div className="flex-1 min-w-0">
                         <p className={`text-sm ${task.status === 'done' ? 'line-through text-gray-400' : 'text-white'}`}>{task.title}</p>
@@ -2192,7 +2227,7 @@ export default function ProjectWorkspace() {
                   {/* Add task form */}
                   <div className={canEdit ? 'pt-1 space-y-2' : 'hidden'}>
                     <div className="flex gap-2">
-                      <input type="text" value={newTaskTitle} onChange={e => setNewTaskTitle(e.target.value)}
+                      <input type="text" aria-label="New task" value={newTaskTitle} onChange={e => setNewTaskTitle(e.target.value)}
                         placeholder="New task..." onKeyDown={e => e.key === 'Enter' && handleAddTask()}
                         className="flex-1 bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-1.5 text-white text-sm focus:outline-hidden focus:border-blue-500" />
                       <button onClick={handleAddTask} aria-label="Add task" disabled={!newTaskTitle.trim()}
@@ -2201,11 +2236,11 @@ export default function ProjectWorkspace() {
                       </button>
                     </div>
                     <div className="flex gap-2">
-                      <input type="date" value={newTaskDueDate} onChange={e => setNewTaskDueDate(e.target.value)}
-                        className="bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1" />
-                      <input type="email" value={newTaskAssignee} onChange={e => setNewTaskAssignee(e.target.value)}
+                      <input type="date" aria-label="Task due date" value={newTaskDueDate} onChange={e => setNewTaskDueDate(e.target.value)}
+                        className="min-w-0 bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1" />
+                      <input type="email" aria-label="Assign task to (email, optional)" value={newTaskAssignee} onChange={e => setNewTaskAssignee(e.target.value)}
                         placeholder="Assignee (optional)"
-                        className="bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1" />
+                        className="min-w-0 bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1" />
                     </div>
                     {newTaskError && <p role="alert" className="text-xs text-red-400">{newTaskError}</p>}
                   </div>
@@ -2215,24 +2250,21 @@ export default function ProjectWorkspace() {
 
               {isOwner && (<>
               {/* ═══ Section 3: Post-Award Requirements ═══ */}
-              <button onClick={() => setDrawerSection(drawerSection === 'compliance' ? '' : 'compliance')}
+              <button onClick={() => setDrawerSection(drawerSection === 'compliance' ? '' : 'compliance')} aria-expanded={drawerSection === 'compliance'}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
                 <span className="flex items-center gap-2">
                   Post-Award Requirements
                   {complianceItems.length > 0 && (
-                    <span className="text-[10px] font-normal bg-[#30363d] text-gray-300 rounded-full px-1.5 py-0.5">
+                    <span className="text-xs font-normal bg-[#30363d] text-gray-300 rounded-full px-1.5 py-0.5">
                       {complianceItems.filter(c => c.status !== 'approved' && c.status !== 'submitted').length} pending
                     </span>
                   )}
                 </span>
                 <ChevronDown size={14} className={`transition-transform ${drawerSection === 'compliance' ? '' : '-rotate-90'}`} />
               </button>
-              <div className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'compliance' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+              <div {...(drawerSection === 'compliance' ? {} : { inert: '' })} className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'compliance' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-3">
-                  <p className="text-xs text-gray-400 -mt-1">
-                    Reporting and deliverables required after the grant is awarded.
-                  </p>
                   {complianceItems.map(item => (
                     <div key={item.id} className={`p-2.5 rounded-lg text-sm space-y-2 ${
                       item.is_overdue ? 'bg-red-900/10 border border-red-900/30' : 'bg-[#0d1117]'
@@ -2247,7 +2279,7 @@ export default function ProjectWorkspace() {
                             {item.due_date && ` · Due ${new Date(item.due_date).toLocaleDateString()}`}
                           </p>
                         </div>
-                        <select value={item.status} onChange={e => handleUpdateComplianceStatus(item.id, e.target.value)}
+                        <select aria-label={`Status of ${item.title}`} value={item.status} onChange={e => handleUpdateComplianceStatus(item.id, e.target.value)}
                           className={`text-xs rounded-sm px-2 py-1 border-0 ml-2 shrink-0 ${
                             item.status === 'approved' ? 'bg-green-900/30 text-green-400' :
                             item.status === 'submitted' ? 'bg-blue-900/30 text-blue-400' :
@@ -2264,22 +2296,23 @@ export default function ProjectWorkspace() {
                       {/* FM-IC-RPT-002: deliverables checklist */}
                       <div className="pl-0.5 space-y-1">
                         {(item.deliverables || []).map(d => (
-                          <label key={d.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                          <label key={d.id} className="flex items-center gap-2 min-h-6 text-xs cursor-pointer">
                             <input type="checkbox" checked={d.done}
                               onChange={() => handleToggleDeliverable(item, d.id)}
-                              className="accent-blue-600 w-3 h-3" />
+                              className="accent-blue-600 w-4 h-4" />
                             <span className={d.done ? 'line-through text-gray-400' : 'text-gray-300'}>{d.text}</span>
                           </label>
                         ))}
                         <div className="flex items-center gap-1.5">
-                          <input type="text" value={newDeliverableText[item.id] || ''}
+                          <input type="text" aria-label={`New deliverable for ${item.title}`} value={newDeliverableText[item.id] || ''}
                             onChange={e => setNewDeliverableText(prev => ({ ...prev, [item.id]: e.target.value }))}
                             onKeyDown={e => { if (e.key === 'Enter') handleAddDeliverable(item); }}
                             placeholder="Add deliverable..."
                             className="flex-1 bg-transparent border-b border-[#30363d] px-1 py-0.5 text-xs text-gray-300 placeholder-gray-600 focus:outline-hidden focus:border-blue-500" />
                           <button onClick={() => handleAddDeliverable(item)}
                             disabled={!(newDeliverableText[item.id] || '').trim()}
-                            className="text-gray-400 hover:text-blue-400 disabled:opacity-40"><Plus size={12} /></button>
+                            aria-label={`Add deliverable to ${item.title}`}
+                            className="p-1.5 text-gray-400 hover:text-blue-400 disabled:opacity-40"><Plus size={12} /></button>
                         </div>
                       </div>
 
@@ -2308,11 +2341,11 @@ export default function ProjectWorkspace() {
                   {/* Add requirement form */}
                   {showComplianceForm ? (
                     <div className="space-y-2 pt-1">
-                      <input type="text" value={newCompTitle} onChange={e => setNewCompTitle(e.target.value)}
+                      <input type="text" aria-label="Requirement title" value={newCompTitle} onChange={e => setNewCompTitle(e.target.value)}
                         placeholder="Requirement title..."
                         className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-1.5 text-white text-sm focus:outline-hidden focus:border-blue-500" />
                       <div className="flex gap-2">
-                        <select value={newCompType} onChange={e => setNewCompType(e.target.value)}
+                        <select aria-label="Requirement type" value={newCompType} onChange={e => setNewCompType(e.target.value)}
                           className="bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1">
                           <option value="narrative_report">Narrative Report</option>
                           <option value="financial_report">Financial Report</option>
@@ -2322,7 +2355,7 @@ export default function ProjectWorkspace() {
                           <option value="final_report">Final Report</option>
                           <option value="other">Other</option>
                         </select>
-                        <input type="date" value={newCompDue} onChange={e => setNewCompDue(e.target.value)}
+                        <input type="date" aria-label="Requirement due date" value={newCompDue} onChange={e => setNewCompDue(e.target.value)}
                           className="bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs" />
                         <button onClick={handleAddCompliance} aria-label="Add compliance deliverable" disabled={!newCompTitle.trim()}
                           className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs"><Plus size={13} /></button>
@@ -2353,23 +2386,23 @@ export default function ProjectWorkspace() {
               </div>
 
               {/* ═══ Section 4: Reference Documents ═══ */}
-              <button onClick={() => setDrawerSection(drawerSection === 'refdocs' ? '' : 'refdocs')}
+              <button onClick={() => setDrawerSection(drawerSection === 'refdocs' ? '' : 'refdocs')} aria-expanded={drawerSection === 'refdocs'}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
                 <span className="flex items-center gap-2">
                   Reference Documents
                   {refDocs.length > 0 && (
-                    <span className="text-[10px] font-normal bg-purple-500/20 text-purple-300 rounded-full px-1.5 py-0.5">
+                    <span className="text-xs font-normal bg-purple-500/20 text-purple-300 rounded-full px-1.5 py-0.5">
                       {refDocs.length}
                     </span>
                   )}
                 </span>
                 <ChevronDown size={14} className={`transition-transform ${drawerSection === 'refdocs' ? '' : '-rotate-90'}`} />
               </button>
-              <div className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'refdocs' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+              <div {...(drawerSection === 'refdocs' ? {} : { inert: '' })} className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'refdocs' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-3">
                   <p className="text-xs text-gray-400 -mt-1">
-                    Upload past proposals and writing samples. The AI will study your style, tone, and structure to generate a proposal that sounds like your organization.
+                    Past proposals teach the AI to write like your organization.
                   </p>
                   {refDocs.map(doc => (
                     <div key={doc.id} className="flex items-center gap-2.5 p-2.5 bg-[#0d1117] rounded-lg group">
@@ -2390,12 +2423,6 @@ export default function ProjectWorkspace() {
                       </button>
                     </div>
                   ))}
-                  {refDocs.length === 0 && (
-                    <div className="text-center py-3">
-                      <Upload size={20} className="mx-auto text-gray-600 mb-1.5" />
-                      <p className="text-xs text-gray-400">No reference documents yet</p>
-                    </div>
-                  )}
                   <button onClick={() => refFileInput.current?.click()} disabled={refUploading}
                     className="w-full flex items-center justify-center gap-1.5 px-3 py-2 border border-dashed border-purple-500/30 rounded-lg text-xs text-purple-300 hover:border-purple-500 hover:bg-purple-500/5 transition-colors disabled:opacity-50">
                     {refUploading ? <Loader size={13} className="animate-spin" /> : <Upload size={13} />}
@@ -2405,27 +2432,27 @@ export default function ProjectWorkspace() {
                     accept=".pdf,.docx,.txt"
                     onChange={handleRefDocUpload} />
                   {refDocError && <p role="alert" className="text-xs text-red-400 text-center">{refDocError}</p>}
-                  <p className="text-[10px] text-gray-600 text-center">PDF, Word (.docx), or TXT</p>
+                  <p className="text-xs text-gray-600 text-center">PDF, Word (.docx), or TXT</p>
                 </div>
                 </div>
               </div>
 
               {/* ═══ Section 5: AI Draft Proposal ═══ */}
-              <button onClick={() => setDrawerSection(drawerSection === 'draft' ? '' : 'draft')}
+              <button onClick={() => setDrawerSection(drawerSection === 'draft' ? '' : 'draft')} aria-expanded={drawerSection === 'draft'}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-purple-300 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
                 <span className="flex items-center gap-2">
                   <Sparkles size={13} />
                   AI Draft Proposal
-                  {aiDraft && <span className="text-[10px] font-normal bg-purple-500/20 text-purple-300 rounded-full px-1.5 py-0.5">Ready</span>}
+                  {aiDraft && <span className="text-xs font-normal bg-purple-500/20 text-purple-300 rounded-full px-1.5 py-0.5">Ready</span>}
                 </span>
                 <ChevronDown size={14} className={`transition-transform ${drawerSection === 'draft' ? '' : '-rotate-90'}`} />
               </button>
-              <div className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'draft' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+              <div {...(drawerSection === 'draft' ? {} : { inert: '' })} className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'draft' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-3">
                   {!aiDraft && !aiDraftLoading && (
                     <p className="text-xs text-gray-400 -mt-1">
-                      The AI will use your uploaded reference documents to match your writing style, research the grant topic with current data, and name its sources.
+                      Matches your reference documents' style, researches the topic and names its sources.
                     </p>
                   )}
                   {refDocs.length > 0 && !aiDraft && !aiDraftLoading && (
@@ -2459,6 +2486,7 @@ export default function ProjectWorkspace() {
                       </div>
                       {aiDraftEditable ? (
                         <textarea
+                          aria-label="AI draft"
                           value={aiDraft}
                           onChange={e => setAiDraft(e.target.value)}
                           className="w-full bg-[#0d1117] border border-blue-500/30 rounded-lg p-3 text-sm text-gray-200 focus:outline-hidden focus:border-blue-500 min-h-[300px] resize-y"

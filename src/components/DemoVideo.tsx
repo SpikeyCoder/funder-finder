@@ -189,8 +189,10 @@ export default function DemoVideo() {
   const missionDone = missionChars >= MISSION_TEXT.length;
   return (
     <div
-      className="w-full flex justify-center px-4 py-8 demo-dark-card"
+      className="w-full flex justify-center px-4 py-8"
       aria-hidden="true"
+      // The mockup's buttons aren't real controls; keep them out of the tab order.
+      {...{ inert: '' }}
       role="presentation"
       translate="no"
     >
@@ -219,7 +221,7 @@ export default function DemoVideo() {
           'insertBefore' on 'Node'", crash report 2026-10-05). */}
       <div className="w-full max-w-[336rem]">
         {/* Browser chrome mock */}
-        <div className="rounded-2xl overflow-hidden border border-[#30363d] shadow-2xl shadow-black/50">
+        <div className="demo-dark-card rounded-2xl overflow-hidden border border-[#30363d] shadow-2xl shadow-black/50">
           {/* Browser bar */}
           <div className="bg-[#161b22] border-b border-[#30363d] px-4 py-3 flex items-center gap-3">
             <div className="flex gap-1.5">
@@ -444,8 +446,8 @@ export default function DemoVideo() {
           {STEP_LABELS.map((label, i) => (
             <span
               key={label}
-              className={`flex-1 text-center text-[11px] sm:text-xs truncate transition-colors duration-300 ${
-                step === i ? 'text-blue-400 font-semibold' : 'text-gray-400'
+              className={`flex-1 text-center text-xs transition-colors duration-300 ${
+                step === i ? 'text-blue-400 font-semibold' : 'hidden sm:block text-gray-400'
               }`}
             >
               {label}

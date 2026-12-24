@@ -494,7 +494,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ filters, onChange, showPeerTo
                 type="button"
                 onClick={handleAddCounty}
                 disabled={!countyInput.trim()}
-                className="px-3 py-2 bg-[#58a6ff] text-white rounded-sm text-sm font-medium hover:bg-[#1f6feb] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="px-3 py-2 bg-blue-600 text-white rounded-sm text-sm font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Add
               </button>
@@ -641,7 +641,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ filters, onChange, showPeerTo
                   onClick={() => handleGrantSizePreset(preset.min, preset.max)}
                   className={`w-full px-3 py-2 text-sm rounded-sm text-left transition-colors ${
                     filters.grant_size_min === preset.min && filters.grant_size_max === preset.max
-                      ? 'bg-[#58a6ff] text-white'
+                      ? 'bg-blue-600 text-white'
                       : 'bg-[#0d1117] border border-[#30363d] text-gray-300 hover:border-[#58a6ff]'
                   }`}
                 >
@@ -716,7 +716,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ filters, onChange, showPeerTo
         <button
           onClick={() => setIsMobileSheetOpen(true)}
           aria-label="Open filters"
-          className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-[#58a6ff] text-white rounded-lg shadow-lg hover:bg-[#1f6feb] transition-colors"
+          className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg shadow-lg hover:bg-blue-700 transition-colors"
         >
           <Filter size={18} />
           <span className="text-sm font-medium">
@@ -750,7 +750,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ filters, onChange, showPeerTo
             <div className="border-t border-[#30363d] p-3 bg-[#161b22]">
               <button
                 onClick={() => setIsMobileSheetOpen(false)}
-                className="w-full px-4 py-2 bg-[#58a6ff] text-white rounded-lg hover:bg-[#1f6feb] transition-colors text-sm font-medium"
+                className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium"
               >
                 Apply Filters
               </button>

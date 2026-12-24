@@ -87,14 +87,14 @@ export default function FeatureTooltips() {
   if (!tooltip) return null;
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 max-w-xs bg-blue-600 text-white rounded-lg shadow-2xl p-4 animate-fade-in">
-      <button onClick={() => dismiss(tooltip.id)} aria-label="Dismiss tooltip" className="absolute top-2 right-2 text-white/70 hover:text-white">
+    <div className="fixed bottom-6 right-6 z-50 max-w-xs bg-blue-600 text-white rounded-lg shadow-2xl p-4 pr-8 animate-fade-in">
+      <button onClick={() => dismiss(tooltip.id)} aria-label="Dismiss tooltip" className="absolute top-1 right-1 p-2 text-white">
         <X size={14} aria-hidden="true" />
       </button>
       <p className="text-sm font-semibold mb-1">{tooltip.title}</p>
-      <p className="text-xs text-blue-100 leading-relaxed">{tooltip.description}</p>
+      <p className="text-xs text-white leading-relaxed">{tooltip.description}</p>
       <div className="flex items-center justify-between mt-3">
-        <span className="text-[10px] text-blue-200">
+        <span className="text-xs text-white">
           {TOOLTIPS.findIndex(t => t.id === tooltip.id) + 1} of {TOOLTIPS.length}
         </span>
         <button onClick={() => dismiss(tooltip.id)}

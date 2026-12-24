@@ -134,8 +134,7 @@ export default function OnboardingAdvisor({
     return (
       <button
         onClick={handleToggle}
-        className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-lg shadow-blue-600/20 transition-all hover:scale-105"
-        aria-label="Open onboarding advisor"
+        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 flex items-center gap-2 px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-lg shadow-blue-600/20 transition-all hover:scale-105"
       >
         <MessageCircle size={18} />
         <span className="text-sm font-medium">Grant Strategy Advisor</span>
@@ -147,7 +146,7 @@ export default function OnboardingAdvisor({
   // ── Expanded panel ──────────────────────────────────────────────────
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 w-96 max-h-[600px] bg-[#161b22] border border-[#30363d] rounded-xl shadow-2xl shadow-black/40 flex flex-col overflow-hidden">
+    <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 w-96 max-w-[calc(100vw-2rem)] max-h-[min(600px,calc(100dvh-2rem))] bg-[#161b22] border border-[#30363d] rounded-xl shadow-2xl shadow-black/40 flex flex-col overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#30363d] bg-[#161b22]">
         <div className="flex items-center gap-2">
@@ -155,8 +154,7 @@ export default function OnboardingAdvisor({
             <Sparkles size={12} className="text-white" />
           </div>
           <div>
-            <p className="text-sm font-semibold text-white">Grant Strategy Advisor</p>
-            <p className="text-[10px] text-gray-400">Powered by AI</p>
+            <p className="text-sm font-semibold text-white">AI Grant Strategy Advisor</p>
           </div>
         </div>
         <button
@@ -172,7 +170,7 @@ export default function OnboardingAdvisor({
       <div
         ref={scrollRef}
         className="flex-1 overflow-y-auto px-4 py-3 space-y-3"
-        style={{ minHeight: 200, maxHeight: 380 }}
+        style={{ minHeight: 120, maxHeight: 380 }}
       >
         {messages.map((msg, i) => (
           <div key={i}>
@@ -236,7 +234,7 @@ export default function OnboardingAdvisor({
                   size={14}
                   className="text-yellow-400 flex-none mt-0.5"
                 />
-                <p className="text-xs text-yellow-200/90 leading-relaxed">
+                <p className="text-xs text-yellow-200 leading-relaxed">
                   {tip.text}
                 </p>
               </div>
@@ -263,7 +261,7 @@ export default function OnboardingAdvisor({
             {error}
             <button
               onClick={() => callAdvisor(messages)}
-              className="block mt-1 text-red-400 hover:text-red-300 underline text-[11px]"
+              className="block mt-1 text-red-400 hover:text-red-300 underline text-xs"
             >
               Try again
             </button>

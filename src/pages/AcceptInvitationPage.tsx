@@ -73,7 +73,7 @@ export default function AcceptInvitationPage() {
   return (
     <div className="min-h-screen bg-[#0d1117] text-white">
       <NavBar />
-      <main id="main-content" className="max-w-xl mx-auto px-4 sm:px-6 pt-24 pb-12">
+      <main id="main-content" className="max-w-xl mx-auto px-4 sm:px-6 pt-10 pb-12">
         <h1 className="text-2xl font-bold mb-6">Team invitation</h1>
         {!invitation && !error && <p className="text-gray-400">Loading the invitation...</p>}
         {invitation && (

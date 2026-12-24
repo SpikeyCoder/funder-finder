@@ -62,7 +62,10 @@ type SettingsTab = 'profile' | 'notifications' | 'calendar';
 
 function UserSettingsContent() {
   const { user, signOut } = useAuth();
-  const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    return tab === 'notifications' || tab === 'calendar' ? tab : 'profile';
+  });
   const [_profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -447,12 +450,12 @@ function UserSettingsContent() {
     return (
       <>
         <NavBar />
-        <div className="flex items-center justify-center h-screen bg-[#0d1117]">
+        <main id="main-content" className="flex items-center justify-center h-screen bg-[#0d1117]">
           <div className="text-center">
             <Loader className="w-8 h-8 text-blue-500 animate-spin mx-auto mb-4" />
             <p className="text-gray-400">Loading profile...</p>
           </div>
-        </div>
+        </main>
       </>
     );
   }
@@ -485,11 +488,10 @@ function UserSettingsContent() {
   return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] pt-20 pb-12">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 pb-12">
         <div className="max-w-2xl mx-auto px-4">
           <div className="mb-8">
-            <h1 className="text-3xl font-bold text-white mb-2">Settings</h1>
-            <p className="text-gray-400">Manage your profile, notifications, and integrations</p>
+            <h1 className="text-3xl font-bold text-white">Settings</h1>
           </div>
 
           {/* Tabs */}
@@ -502,9 +504,10 @@ function UserSettingsContent() {
               <button
                 key={tab.key}
                 onClick={() => { setActiveTab(tab.key); setError(''); setSuccess(false); }}
+                aria-pressed={activeTab === tab.key}
                 className={`flex-auto min-w-0 flex items-center justify-center gap-2 px-1 sm:px-4 py-2.5 text-xs sm:text-sm font-medium rounded-md transition-colors ${
                   activeTab === tab.key
-                    ? 'bg-[#0d1117] text-white'
+                    ? 'bg-blue-600/20 text-blue-400'
                     : 'text-gray-400 hover:text-white hover:bg-white/4'
                 }`}
               >
@@ -531,7 +534,7 @@ function UserSettingsContent() {
           {/* ─── Profile Tab ─── */}
           {activeTab === 'profile' && (
             <>
-              <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 space-y-6">
+              <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-4 sm:p-8 space-y-6">
                 {/* Email */}
                 <div className="pb-6 border-b border-[#30363d]">
                   <h2 className="text-lg font-semibold text-white mb-4">Account</h2>
@@ -773,8 +776,11 @@ function UserSettingsContent() {
                         <p className="text-sm text-gray-400 mt-1">Receive the emails chosen below</p>
                       </div>
                       <button
+                        role="switch"
+                        aria-checked={emailEnabled}
+                        aria-label="Email notifications"
                         onClick={() => setEmailEnabled(!emailEnabled)}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${emailEnabled ? 'bg-blue-600' : 'bg-gray-600'}`}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${emailEnabled ? 'bg-blue-600' : 'bg-gray-600'}`}
                       >
                         <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${emailEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
                       </button>
@@ -821,8 +827,11 @@ function UserSettingsContent() {
                         <p className="text-sm text-gray-400 mt-1">Deadlines and tasks due in the next two weeks. Not sent when there are none.</p>
                       </div>
                       <button
+                        role="switch"
+                        aria-checked={weeklyDigest}
+                        aria-label="Weekly digest"
                         onClick={() => setWeeklyDigest(!weeklyDigest)}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${weeklyDigest ? 'bg-blue-600' : 'bg-gray-600'}`}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${weeklyDigest ? 'bg-blue-600' : 'bg-gray-600'}`}
                       >
                         <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${weeklyDigest ? 'translate-x-6' : 'translate-x-1'}`} />
                       </button>
@@ -847,8 +856,11 @@ function UserSettingsContent() {
                         <p className="text-sm text-gray-400 mt-1">Get notified when new high-scoring funders are found</p>
                       </div>
                       <button
+                        role="switch"
+                        aria-checked={realtimeMatches}
+                        aria-label="New match alerts"
                         onClick={() => setRealtimeMatches(!realtimeMatches)}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${realtimeMatches ? 'bg-blue-600' : 'bg-gray-600'}`}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${realtimeMatches ? 'bg-blue-600' : 'bg-gray-600'}`}
                       >
                         <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${realtimeMatches ? 'translate-x-6' : 'translate-x-1'}`} />
                       </button>
@@ -905,8 +917,7 @@ function UserSettingsContent() {
                   <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6">
                     <h2 className="text-lg font-semibold text-white mb-2">Calendar feeds</h2>
                     <p className="text-sm text-gray-400">
-                      Subscribe to .ics calendar feeds in Google Calendar, Outlook, or Apple Calendar
-                      to see grant deadlines and task due dates alongside your other events.
+                      See grant and task deadlines in Google Calendar, Outlook or Apple Calendar.
                     </p>
                   </div>
 
@@ -915,7 +926,7 @@ function UserSettingsContent() {
                     <h3 className="text-md font-semibold text-white mb-4">Create new feed</h3>
                     <div className="space-y-4">
                       <div>
-                        <label htmlFor="new-feed-project" className="text-sm text-gray-400 mb-2 block">Project (optional — leave blank for all projects)</label>
+                        <label htmlFor="new-feed-project" className="text-sm text-gray-400 mb-2 block">Project</label>
                         <select id="new-feed-project" value={newFeedProjectId} onChange={(e) => setNewFeedProjectId(e.target.value)} className={inputClass}>
                           <option value="">All projects</option>
                           {projects.map(p => (
@@ -1012,7 +1023,7 @@ function UserSettingsContent() {
             </>
           )}
         </div>
-      </div>
+      </main>
     </>
   );
 }

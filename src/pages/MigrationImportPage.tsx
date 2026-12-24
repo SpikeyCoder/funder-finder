@@ -360,7 +360,7 @@ export default function MigrationImportPage() {
   return (
     <div className="min-h-screen bg-[#0d1117] text-white">
       <NavBar />
-      <div className="max-w-4xl mx-auto px-6 py-10">
+      <main id="main-content" className="max-w-4xl mx-auto px-6 py-10">
         {/* Header */}
         <div className="mb-8">
           <button
@@ -371,19 +371,19 @@ export default function MigrationImportPage() {
           </button>
           <h1 className="text-2xl font-bold">Import Data</h1>
           <p className="text-gray-400 mt-1">
-            Import your saved funders, grant prospects, and application history from other platforms.
+            Bring saved funders, prospects and applications from another tool.
           </p>
         </div>
 
         {/* Step indicator */}
-        <div className="flex items-center gap-2 mb-8">
+        <div className="flex flex-wrap items-center gap-2 mb-8">
           {(['upload', 'preview', 'options', 'importing', 'done'] as ImportStep[]).map((s, i) => (
             <div key={s} className="flex items-center gap-2">
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border ${
                 step === s ? 'bg-blue-600 border-blue-500 text-white' :
                 (['upload', 'preview', 'options', 'importing', 'done'].indexOf(step) > i)
                   ? 'bg-green-900/40 border-green-700 text-green-400'
-                  : 'bg-gray-800 border-gray-600 text-gray-400'
+                  : 'bg-[#161b22] border-[#484f58] text-gray-400'
               }`}>
                 {(['upload', 'preview', 'options', 'importing', 'done'].indexOf(step) > i) ? (
                   <CheckCircle2 size={16} />
@@ -391,10 +391,10 @@ export default function MigrationImportPage() {
                   i + 1
                 )}
               </div>
-              {i < 4 && <div className="w-8 h-px bg-gray-700" />}
+              {i < 4 && <div className="w-3 sm:w-8 h-px bg-[#484f58]" />}
             </div>
           ))}
-          <span className="text-xs text-gray-400 ml-2">
+          <span className="text-sm text-gray-300 sm:ml-2 w-full sm:w-auto">
             {step === 'upload' && 'Upload file'}
             {step === 'preview' && 'Preview data'}
             {step === 'options' && 'Import options'}
@@ -414,7 +414,7 @@ export default function MigrationImportPage() {
                     <FileSpreadsheet size={18} />
                     <span className="font-medium text-sm">{label}</span>
                   </div>
-                  <p className="text-xs mt-1 opacity-70">
+                  <p className="text-xs mt-1 text-gray-300">
                     {key === 'instrumentl' && 'Export your Tracker or Awards as CSV from Instrumentl'}
                     {key === 'candid' && 'Export funder profiles from Foundation Directory'}
                     {key === 'grantstation' && 'Export saved opportunities from GrantStation'}
@@ -437,7 +437,6 @@ export default function MigrationImportPage() {
               }}
               role="button"
               tabIndex={0}
-              aria-label="Upload a spreadsheet file (CSV, TSV, XLSX, or XLS)"
               className="border-2 border-dashed border-gray-600 hover:border-blue-500 rounded-xl p-12 text-center cursor-pointer transition-colors"
             >
               <input
@@ -485,12 +484,12 @@ export default function MigrationImportPage() {
                   <p className="font-medium text-sm">
                     Detected: {PLATFORM_LABELS[parseResult.platform]}
                   </p>
-                  <p className="text-xs opacity-70 mt-0.5">
+                  <p className="text-xs text-gray-300 mt-0.5">
                     {parseResult.records.length} records found &middot; {file?.name}
                   </p>
                 </div>
               </div>
-              <button onClick={resetImport} className="text-xs opacity-70 hover:opacity-100 transition-opacity">
+              <button onClick={resetImport} className="text-xs text-gray-300 hover:text-white underline">
                 Choose different file
               </button>
             </div>
@@ -535,7 +534,7 @@ export default function MigrationImportPage() {
               </div>
 
               {previewExpanded && (
-                <div className="overflow-x-auto border-t border-[#30363d]">
+                <div tabIndex={0} role="region" aria-label="Imported rows" className="relative overflow-x-auto border-t border-[#30363d]">
                   <table className="w-full text-xs">
                     <thead className="bg-[#0d1117]">
                       <tr>
@@ -788,7 +787,7 @@ export default function MigrationImportPage() {
             </div>
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }
@@ -803,7 +802,7 @@ function StatusBadge({ status }: { status: string }) {
     passed: 'text-gray-400 bg-gray-800/40',
   };
   return (
-    <span className={`px-2 py-0.5 rounded-sm text-[10px] font-medium ${styles[status] ?? styles.researching}`}>
+    <span className={`px-2 py-0.5 rounded-sm text-xs font-medium ${styles[status] ?? styles.researching}`}>
       {status}
     </span>
   );

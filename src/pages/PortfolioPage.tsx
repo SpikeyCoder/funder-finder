@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Loader, Download, TrendingUp, Clock, DollarSign, Target, Award, AlertTriangle, Filter, ArrowUpDown, X } from 'lucide-react';
+import { useNavigate, Link } from 'react-router-dom';
+import { Loader, Download, TrendingUp, Clock, DollarSign, Target, Award, AlertTriangle, Filter, ArrowUpDown, ArrowUp, ArrowDown, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getEdgeFunctionHeaders } from '../lib/supabase';
+import ScrollRegion from '../components/ScrollRegion';
+import StatusPill from '../components/StatusPill';
 import NavBar from '../components/NavBar';
 import type { PortfolioMetrics, PortfolioGrant } from '../types';
 import { SUPABASE_URL } from '../lib/supabaseProject';
@@ -83,7 +85,7 @@ export default function PortfolioPage() {
   };
 
   if (authLoading || loading) {
-    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 flex items-center justify-center"><Loader className="animate-spin text-gray-400" size={24} /></main></>);
+    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 flex items-center justify-center"><Loader className="animate-spin text-gray-400" size={24} /></main></>);
   }
 
   const totalCount = pipelineBreakdown.reduce((s, b) => s + b.count, 0);
@@ -134,7 +136,7 @@ export default function PortfolioPage() {
   return (
     <>
       <NavBar />
-      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 sm:px-6 lg:px-8 pb-12">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 sm:px-6 lg:px-8 pb-12">
         <div className="max-w-6xl mx-auto">
           <div className="flex items-center justify-between mb-8">
             <h1 className="text-3xl font-bold text-white">Portfolio</h1>
@@ -194,21 +196,19 @@ export default function PortfolioPage() {
           {pipelineBreakdown.length > 0 && totalCount > 0 && (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-4 mb-8">
               <h2 className="text-sm font-medium text-gray-400 mb-3">Pipeline Overview</h2>
-              <div className="flex rounded-full overflow-hidden h-6 bg-[#0d1117]">
+              <div className="flex gap-0.5 rounded-full overflow-hidden h-4" aria-hidden="true">
                 {pipelineBreakdown.map((b, i) => (
                   <div key={i} title={`${b.name}: ${b.count}`}
                     style={{ width: `${(b.count / totalCount) * 100}%`, backgroundColor: b.color }}
-                    className="flex items-center justify-center text-xs text-white font-medium transition-all hover:opacity-80"
-                  >
-                    {b.count > 0 && (b.count / totalCount) > 0.08 ? b.count : ''}
-                  </div>
+                    
+                  />
                 ))}
               </div>
               <div className="flex flex-wrap gap-3 mt-3">
                 {pipelineBreakdown.map((b, i) => (
                   <div key={i} className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: b.color }} />
-                    <span className="text-xs text-gray-400">{b.name} ({b.count})</span>
+                    <span className="text-sm text-gray-300">{b.name} <strong className="text-white">{b.count}</strong></span>
                   </div>
                 ))}
               </div>
@@ -246,9 +246,10 @@ export default function PortfolioPage() {
                 <button
                   onClick={() => setSortDir(d => d === 'asc' ? 'desc' : 'asc')}
                   className="bg-[#0d1117] border border-[#30363d] rounded-sm px-2 py-1 text-gray-300 hover:text-white"
-                  aria-label={`Sort direction: ${sortDir === 'asc' ? 'ascending' : 'descending'}`}
+                  aria-label={`Sorted ${sortDir === 'asc' ? 'ascending' : 'descending'}. Reverse order`}
+                  title="Reverse order"
                 >
-                  {sortDir === 'asc' ? 'Asc' : 'Desc'}
+                  {sortDir === 'asc' ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
                 </button>
               </div>
               <div className="text-xs text-gray-400 ml-auto">
@@ -324,16 +325,15 @@ export default function PortfolioPage() {
             </div>
           ) : grants.length === 0 ? (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
-              <p className="text-gray-400 mb-2">No grants tracked yet.</p>
-              <p className="text-gray-400 text-sm">Start tracking grants from your project workspace.</p>
+              <p className="text-gray-400">No grants tracked yet.</p>
               <button onClick={() => navigate('/dashboard')}
                 className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
-                Go to Dashboard
+                Open a project
               </button>
             </div>
           ) : (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
-              <div className="overflow-x-auto">
+              <ScrollRegion label="Tracked grants">
                 <table className="w-full">
                   <thead className="bg-[#0d1117] border-b border-[#30363d]">
                     <tr>
@@ -351,13 +351,11 @@ export default function PortfolioPage() {
                         <tr key={g.id} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => navigate(`/projects/${g.project_id}/tracker`)}>
                           <td className="px-4 py-3 text-gray-400 text-sm">{g.project_name}</td>
                           <td className="px-4 py-3">
-                            <div className="text-white text-sm font-medium">{g.funder_name}</div>
+                            <Link to={`/projects/${g.project_id}/tracker`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:underline text-sm font-medium">{g.funder_name}</Link>
                             {g.grant_title && <div className="text-xs text-gray-400">{g.grant_title}</div>}
                           </td>
                           <td className="px-4 py-3">
-                            <span className="text-xs font-medium px-2 py-1 rounded-full" style={{ color: g.status_color, backgroundColor: `${g.status_color}20` }}>
-                              {g.status_name}
-                            </span>
+                            <StatusPill name={g.status_name} color={g.status_color} />
                           </td>
                           <td className="px-4 py-3 text-gray-300 text-sm">{g.amount ? fmtCurrency(g.amount) : '—'}</td>
                           <td className="px-4 py-3">
@@ -373,7 +371,7 @@ export default function PortfolioPage() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </ScrollRegion>
             </div>
           )}
         </div>

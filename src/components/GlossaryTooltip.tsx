@@ -35,10 +35,13 @@ export default function GlossaryTooltip({ term, className = '' }: GlossaryToolti
     <span ref={ref} className={`relative inline-flex items-center ${className}`}>
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => setOpen(true)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
-        className="inline-flex items-center gap-0.5 text-gray-400 hover:text-blue-400 transition-colors"
+        className="inline-flex items-center justify-center w-6 h-6 -my-1 rounded-full text-gray-400 hover:text-blue-400 transition-colors"
         aria-label={`What is ${term}?`}
       >
         <HelpCircle size={13} />
@@ -46,7 +49,7 @@ export default function GlossaryTooltip({ term, className = '' }: GlossaryToolti
       {open && (
         <span
           role="tooltip"
-          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 bg-[#21262d] border border-[#30363d] text-gray-200 text-xs leading-relaxed rounded-lg px-3 py-2 shadow-xl z-50 pointer-events-none"
+          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 max-w-[70vw] whitespace-normal text-left font-normal normal-case bg-[#21262d] border border-[#30363d] text-gray-200 text-xs leading-relaxed rounded-lg px-3 py-2 shadow-xl z-50 pointer-events-none"
         >
           <strong className="text-white">{term}:</strong> {definition}
         </span>

@@ -19,7 +19,7 @@ interface GivingTrendsProps {
 export function GivingTrendsChart({ data }: GivingTrendsProps) {
   if (!data.length) return null;
 
-  const W = 520, H = 200, PAD_L = 55, PAD_R = 15, PAD_T = 20, PAD_B = 30;
+  const W = 520, H = 200, PAD_L = 55, PAD_R = 20, PAD_T = 26, PAD_B = 30;
   const chartW = W - PAD_L - PAD_R;
   const chartH = H - PAD_T - PAD_B;
 
@@ -37,8 +37,8 @@ export function GivingTrendsChart({ data }: GivingTrendsProps) {
   const amtTicks = Array.from({ length: 4 }, (_, i) => (maxAmt / 3) * i);
 
   return (
-    <div className="overflow-x-auto">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ minWidth: 320 }}>
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Giving by year chart">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ minWidth: 520 }} role="img" aria-label={`Giving by year: ${data.map(d => `${d.year} ${fmtDollar(d.totalAmount)} across ${d.grantCount} grants`).join(', ')}`}>
         {/* Grid lines */}
         {amtTicks.map((t, i) => (
           <line key={i} x1={PAD_L} x2={W - PAD_R} y1={yAmt(t)} y2={yAmt(t)} stroke="#30363d" strokeWidth={0.5} />
@@ -46,14 +46,14 @@ export function GivingTrendsChart({ data }: GivingTrendsProps) {
 
         {/* Amount Y-axis labels */}
         {amtTicks.map((t, i) => (
-          <text key={`label-${i}`} x={PAD_L - 5} y={yAmt(t) + 4} textAnchor="end" fill="#8b949e" fontSize={9}>
+          <text key={`label-${i}`} x={PAD_L - 5} y={yAmt(t) + 4} textAnchor="end" fill="#8b949e" fontSize={12}>
             {fmtDollar(t)}
           </text>
         ))}
 
         {/* X-axis year labels */}
         {data.map((d, i) => (
-          <text key={`year-${i}`} x={xScale(i)} y={H - 5} textAnchor="middle" fill="#8b949e" fontSize={10}>
+          <text key={`year-${i}`} x={xScale(i)} y={H - 5} textAnchor="middle" fill="#8b949e" fontSize={12}>
             {d.year}
           </text>
         ))}
@@ -72,9 +72,9 @@ export function GivingTrendsChart({ data }: GivingTrendsProps) {
 
         {/* Legend */}
         <line x1={PAD_L + 5} x2={PAD_L + 25} y1={10} y2={10} stroke="#58a6ff" strokeWidth={2} />
-        <text x={PAD_L + 30} y={13} fill="#8b949e" fontSize={9}>Total Amount</text>
+        <text x={PAD_L + 30} y={13} fill="#8b949e" fontSize={12}>Total Amount</text>
         <line x1={PAD_L + 130} x2={PAD_L + 150} y1={10} y2={10} stroke="#3fb950" strokeWidth={2} strokeDasharray="4 2" />
-        <text x={PAD_L + 155} y={13} fill="#8b949e" fontSize={9}>Grant Count</text>
+        <text x={PAD_L + 155} y={13} fill="#8b949e" fontSize={12}>Grant Count</text>
       </svg>
     </div>
   );
@@ -102,7 +102,7 @@ export function GeoBarChart({ data }: GeoBarProps) {
               className="h-full bg-blue-600/40 rounded-sm"
               style={{ width: `${(entry.pctOfGrants / maxPct) * 100}%` }}
             />
-            <span className="absolute right-2 top-0 leading-5 text-xs text-gray-400">
+            <span className="absolute right-2 top-0 leading-5 text-xs text-gray-300">
               {entry.pctOfGrants}% ({entry.grantCount})
             </span>
           </div>

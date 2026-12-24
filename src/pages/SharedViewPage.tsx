@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import NavBar from '../components/NavBar';
+import ScrollRegion from '../components/ScrollRegion';
+import StatusPill from '../components/StatusPill';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
 const SHARE_LINK_URL = `${SUPABASE_URL}/functions/v1/share-link`;
@@ -49,22 +51,22 @@ export default function SharedViewPage() {
   if (loading) return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
         <div className="text-gray-400">Loading shared view...</div>
-      </div>
+      </main>
     </>
   );
 
   if (error) return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
         <div className="text-center">
           <h1 className="text-xl font-bold mb-2">Unable to Access</h1>
           <p className="text-gray-400">{error}</p>
           <a href="https://fundermatch.org" className="text-blue-400 hover:underline mt-4 inline-block">Go to FunderMatch</a>
         </div>
-      </div>
+      </main>
     </>
   );
 
@@ -74,29 +76,21 @@ export default function SharedViewPage() {
     <>
       <NavBar />
       <div className="min-h-screen bg-[#0d1117] text-white">
-      <header className="border-b border-[#30363d] bg-[#161b22]">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-bold text-blue-400">FunderMatch</h1>
-            <p className="text-xs text-gray-400">Shared View (Read Only)</p>
-          </div>
-        </div>
-      </header>
-
       <main id="main-content" className="max-w-6xl mx-auto px-4 py-8">
         <div className="mb-6">
-          <h2 className="text-xl font-bold">{data?.project?.name || 'Shared Project'}</h2>
+          <h1 className="text-2xl sm:text-3xl font-bold">{data?.project?.name || 'Shared Project'}</h1>
           {data?.project?.description && <p className="text-gray-400 text-sm mt-1">{data.project.description}</p>}
-          <p className="text-xs text-gray-400 mt-2">{grants.length} grants tracked</p>
+          <p className="text-sm text-gray-400 mt-2">{grants.length} grant{grants.length === 1 ? '' : 's'} tracked · view only</p>
         </div>
 
         <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">
+          <ScrollRegion label="Tracked grants">
           <table className="w-full text-sm">
             <thead className="bg-[#0d1117]">
               <tr className="text-gray-400 text-xs">
                 <th className="text-left p-3">Funder / Grant</th>
                 <th className="text-left p-3">Status</th>
-                <th className="text-right p-3">Amount</th>
+                <th className="text-right p-3">Awarded</th>
                 <th className="text-left p-3">Deadline</th>
               </tr>
             </thead>
@@ -108,11 +102,7 @@ export default function SharedViewPage() {
                     {grant.grant_title && <p className="text-xs text-gray-400">{grant.grant_title}</p>}
                   </td>
                   <td className="p-3">
-                    <span className="inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-full"
-                      style={{ backgroundColor: (grant.pipeline_statuses?.color || '#30363d') + '20', color: grant.pipeline_statuses?.color || '#9ca3af' }}>
-                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: grant.pipeline_statuses?.color || '#9ca3af' }} />
-                      {grant.pipeline_statuses?.name || 'Unknown'}
-                    </span>
+                    <StatusPill name={grant.pipeline_statuses?.name || 'Unknown'} color={grant.pipeline_statuses?.color} />
                   </td>
                   <td className="p-3 text-right text-white">
                     {grant.awarded_amount ? `$${grant.awarded_amount.toLocaleString()}` : '—'}
@@ -127,11 +117,9 @@ export default function SharedViewPage() {
               )}
             </tbody>
           </table>
+          </ScrollRegion>
         </div>
 
-        <p className="text-center text-xs text-gray-600 mt-8">
-          Powered by <a href="https://fundermatch.org" className="text-blue-400 hover:underline">FunderMatch</a>
-        </p>
       </main>
     </div>
     </>

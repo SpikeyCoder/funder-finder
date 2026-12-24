@@ -1,8 +1,8 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useEffect, useState, useRef } from 'react';
 import {
   ArrowLeft, BookmarkX, Download, ChevronRight, Loader2,
-  LogOut, PenLine, User as UserIcon, StickyNote, ChevronDown, ChevronUp,
+  PenLine, StickyNote, ChevronDown, ChevronUp,
   Users, Building2, FileText, X, FolderPlus, Check,
 } from 'lucide-react';
 import { SavedFunderEntry, FunderStatus, PeerEntry, GrantDraft, Funder } from '../types';
@@ -38,7 +38,7 @@ const STATUS_FILTERS: { key: FunderStatus | 'all'; label: string }[] = [
 
 export default function SavedFunders() {
   const navigate = useNavigate();
-  const { user, signOut, unsaveFunderFromDB, fetchSavedEntries, updateSavedFunder } = useAuth();
+  const { user, unsaveFunderFromDB, fetchSavedEntries, updateSavedFunder } = useAuth();
 
   const [entries, setEntries] = useState<SavedFunderEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -332,7 +332,7 @@ export default function SavedFunders() {
   return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white py-12 px-6">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] text-white py-8 sm:py-12 px-4 sm:px-6">
       <div className="max-w-3xl mx-auto">
 
         {/* Header */}
@@ -344,10 +344,10 @@ export default function SavedFunders() {
           Back
         </button>
 
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 className="text-3xl font-bold">Saved Funders</h1>
-            {!loading && (
+            {!loading && user && (
               <p className="text-gray-400 mt-1">
                 {entries.length} funder{entries.length !== 1 ? 's' : ''} saved
               </p>
@@ -363,35 +363,12 @@ export default function SavedFunders() {
                 Export CSV
               </button>
             )}
-            {user ? (
-              <div className="flex items-center gap-3">
-                <div className="flex items-center gap-2 text-sm text-gray-400 border border-[#30363d] rounded-xl px-3 py-2">
-                  <UserIcon size={14} />
-                  <span className="max-w-[140px] truncate">{user.email}</span>
-                </div>
-                <button
-                  onClick={async () => { await signOut(); loadEntries(); }}
-                  className="flex items-center gap-2 border border-[#30363d] rounded-xl px-3 py-2 text-sm text-gray-400 hover:text-white hover:bg-[#161b22] transition-colors"
-                  title="Sign out"
-                >
-                  <LogOut size={14} />
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => setShowLoginModal(true)}
-                className="inline-flex items-center gap-2 border border-blue-700 text-blue-400 rounded-xl px-4 py-2 min-h-[44px] text-sm hover:bg-blue-900/20 transition-colors"
-              >
-                Log in to sync
-              </button>
-            )}
           </div>
         </div>
 
         {!user ? (
           <div className="text-center py-24">
-            <p className="text-2xl font-bold text-white mb-3">Sign in to see your saved funders</p>
-            <p className="text-gray-400 mb-6">Saved funders are stored to your account so they sync across devices.</p>
+            <h2 className="text-2xl font-bold text-white mb-6">Sign in to see your saved funders</h2>
             <button
               onClick={() => setShowLoginModal(true)}
               className="bg-blue-600 hover:bg-blue-500 text-white font-semibold px-6 py-3 rounded-xl transition-colors"
@@ -409,47 +386,28 @@ export default function SavedFunders() {
             <p className="mb-6">Save funders from your search results to track them here.</p>
             <button
               onClick={() => navigate('/mission')}
-              className="bg-white text-gray-900 font-semibold px-6 py-3 rounded-xl hover:bg-gray-100 transition-colors"
+              className="cta-primary bg-white text-gray-900 font-semibold px-6 py-3 rounded-xl hover:bg-gray-100 transition-colors"
             >
               Find Funders
             </button>
           </div>
         ) : (
           <>
-            {/* Pipeline summary bar */}
-            <div className="grid grid-cols-4 gap-3 mb-6">
-              {STATUSES.map(s => (
-                <button
-                  key={s.key}
-                  onClick={() => setStatusFilter(prev => prev === s.key ? 'all' : s.key)}
-                  className={`rounded-xl border p-3 text-center transition-all ${
-                    statusFilter === s.key
-                      ? `${s.bg} ${s.border} ${s.color}`
-                      : 'bg-[#161b22] border-[#30363d] text-gray-400 hover:border-gray-500'
-                  }`}
-                >
-                  <div className="text-2xl font-bold">{countByStatus(s.key)}</div>
-                  <div className="text-xs mt-0.5">{s.label}</div>
-                </button>
-              ))}
-            </div>
-
-            {/* Filter pills */}
+            {/* Filter pills, with counts */}
             <div className="flex items-center gap-2 mb-6 flex-wrap">
               {STATUS_FILTERS.map(f => (
                 <button
                   key={f.key}
                   onClick={() => setStatusFilter(f.key)}
-                  className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
+                  aria-pressed={statusFilter === f.key}
+                  className={`text-sm px-3 py-1.5 rounded-full border transition-colors ${
                     statusFilter === f.key
-                      ? 'bg-white text-gray-900 border-white font-semibold'
+                      ? 'bg-blue-600 border-blue-500 text-white font-semibold'
                       : 'border-[#30363d] text-gray-400 hover:border-gray-500 hover:text-gray-200'
                   }`}
                 >
                   {f.label}
-                  {f.key !== 'all' && countByStatus(f.key as FunderStatus) > 0 && (
-                    <span className="ml-1.5 opacity-60">{countByStatus(f.key as FunderStatus)}</span>
-                  )}
+                  <span className="ml-1.5">{f.key === 'all' ? entries.length : countByStatus(f.key)}</span>
                 </button>
               ))}
             </div>
@@ -470,12 +428,12 @@ export default function SavedFunders() {
                 {filteredEntries.map(({ funder: f, status, notes }) => {
                   const notesOpen = expandedNotes.has(f.id);
                   return (
-                    <div key={f.id} className="bg-[#161b22] border border-[#30363d] rounded-2xl p-6">
+                    <div key={f.id} className="bg-[#161b22] border border-[#30363d] rounded-2xl p-4 sm:p-6">
 
                       {/* Funder header */}
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex-1 min-w-0">
-                          <h2 className="text-xl font-bold truncate">{f.name}</h2>
+                          <h2 className="text-xl font-bold wrap-break-word">{f.name}</h2>
                           <div className="flex flex-wrap gap-2 mt-2">
                             <span className="inline-block bg-[#21262d] border border-[#30363d] text-gray-300 text-xs px-3 py-1 rounded-full capitalize">
                               {f.type}
@@ -507,6 +465,7 @@ export default function SavedFunders() {
                           <button
                             key={s.key}
                             onClick={() => handleStatusChange(f.id, s.key)}
+                            aria-pressed={status === s.key}
                             className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
                               status === s.key
                                 ? `${s.bg} ${s.border} ${s.color} font-semibold`
@@ -521,7 +480,8 @@ export default function SavedFunders() {
                       {/* Notes toggle + textarea */}
                       <button
                         onClick={() => toggleNotes(f.id)}
-                        className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-white mt-4 transition-colors"
+                        aria-expanded={notesOpen}
+                        className="flex items-center gap-1.5 min-h-6 text-xs text-gray-400 hover:text-white mt-4 transition-colors"
                       >
                         <StickyNote size={13} />
                         {notes && !notesOpen ? 'Edit note' : 'Notes'}
@@ -572,9 +532,10 @@ export default function SavedFunders() {
                           </button>
                         )}
                         {user && (
-                          <div className="relative ml-auto">
+                          <div className="relative sm:ml-auto">
                             <button
                               onClick={() => setProjectMenuOpen(projectMenuOpen === f.id ? null : f.id)}
+                              aria-expanded={projectMenuOpen === f.id}
                               className="inline-flex items-center gap-2 border border-[#30363d] text-gray-300 rounded-xl px-4 py-2 min-h-[44px] text-sm hover:bg-[#21262d] transition-colors"
                             >
                               <FolderPlus size={14} />
@@ -585,7 +546,7 @@ export default function SavedFunders() {
                               <>
                                 {/* click-away backdrop */}
                                 <div className="fixed inset-0 z-40" onClick={() => setProjectMenuOpen(null)} />
-                                <div className="absolute right-0 mt-2 w-56 bg-[#161b22] border border-[#30363d] rounded-lg shadow-lg z-50 py-1 max-h-64 overflow-auto">
+                                <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-56 bg-[#161b22] border border-[#30363d] rounded-lg shadow-lg z-50 py-1 max-h-64 overflow-auto">
                                   {projects.length === 0 ? (
                                     <div className="px-4 py-3 text-sm text-gray-400">
                                       No projects yet.{' '}
@@ -678,7 +639,7 @@ export default function SavedFunders() {
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
                             <Building2 size={13} className="text-blue-400 shrink-0" />
-                            <span className="text-gray-200 truncate max-w-[220px]">{p.name}</span>
+                            <Link to={`/funder/${p.id}`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:underline truncate max-w-[220px]">{p.name}</Link>
                             {p.state && <span className="text-gray-500 text-xs shrink-0">{p.state}</span>}
                           </div>
                         </td>
@@ -706,10 +667,10 @@ export default function SavedFunders() {
       {/* Grant draft viewer modal */}
       {viewingDraft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
-          <div className="bg-[#161b22] border border-[#30363d] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+          <div role="dialog" aria-modal="true" aria-labelledby="draft-viewer-title" className="bg-[#161b22] border border-[#30363d] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#30363d]">
               <div className="min-w-0">
-                <h3 className="font-semibold text-white truncate">{viewingDraft.title}</h3>
+                <h2 id="draft-viewer-title" className="font-semibold text-white truncate">{viewingDraft.title}</h2>
                 <p className="text-xs text-gray-400 mt-0.5">{viewingDraft.funder_name}</p>
               </div>
               <div className="flex items-center gap-2 shrink-0 ml-4">
@@ -732,7 +693,8 @@ export default function SavedFunders() {
                 )}
                 <button
                   onClick={() => setViewingDraft(null)}
-                  className="text-gray-400 hover:text-white transition-colors p-1"
+                  aria-label="Close draft"
+                  className="text-gray-400 hover:text-white transition-colors p-1.5"
                 >
                   <X size={18} />
                 </button>
@@ -763,7 +725,7 @@ export default function SavedFunders() {
       {showLoginModal && (
         <LoginModal onClose={() => setShowLoginModal(false)} />
       )}
-    </div>
+    </main>
     </>
   );
 }

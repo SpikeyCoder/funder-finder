@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { cloneElement, useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
@@ -304,9 +304,9 @@ export default function OnboardingPage() {
   if (loading || isLoading) return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
         <div className="text-gray-400">Loading...</div>
-      </div>
+      </main>
     </>
   );
 
@@ -328,25 +328,22 @@ export default function OnboardingPage() {
   return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white flex flex-col">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] text-white flex flex-col">
       {/* Progress bar */}
       <div className="border-b border-[#30363d] bg-[#161b22]">
         <div className="max-w-2xl mx-auto px-4 py-4">
-          <div className="flex items-center justify-between mb-3">
-            <h1 className="text-lg font-bold text-blue-400">FunderMatch</h1>
-            <div className="flex items-center gap-4">
+          <div className="flex items-center justify-between gap-4 mb-3">
               <button
                 onClick={() => window.dispatchEvent(new Event('fm:start-tour'))}
-                className="text-sm text-blue-400 hover:text-blue-300 transition-colors"
+                className="min-h-6 text-sm text-blue-400 hover:text-blue-300 transition-colors"
               >
                 Take a quick tour
               </button>
-              <button onClick={handleSkip} className="text-sm text-gray-500 hover:text-gray-300 transition-colors">
-                Skip Onboarding
+              <button onClick={handleSkip} className="min-h-6 text-sm text-gray-400 hover:text-gray-200 transition-colors">
+                Skip setup
               </button>
-            </div>
           </div>
-          <div className="flex gap-1">
+          <div className="flex gap-1" aria-hidden="true">
             {STEPS.map(s => (
               <div key={s.num} className={`flex-1 h-1.5 rounded-full transition-colors ${
                 completedSteps.includes(s.num) ? 'bg-green-500' :
@@ -354,18 +351,20 @@ export default function OnboardingPage() {
               }`} />
             ))}
           </div>
-          <div className="flex justify-between mt-2">
+          <p className="sm:hidden mt-2 text-xs text-gray-300">Step {currentStep} of {STEPS.length}: {step.title}</p>
+          <ol className="hidden sm:flex gap-1 mt-2">
             {STEPS.map(s => (
-              <p key={s.num} className={`text-[10px] ${s.num === currentStep ? 'text-blue-400' : 'text-gray-600'}`}>
+              <li key={s.num} aria-current={s.num === currentStep ? 'step' : undefined}
+                className={`flex-1 text-xs ${s.num === currentStep ? 'text-blue-400 font-semibold' : 'text-gray-400'}`}>
                 {s.title}
-              </p>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </div>
 
       {/* Step content */}
-      <div className="flex-1 flex items-center justify-center px-4">
+      <div className="flex-1 flex items-start sm:items-center justify-center px-4 pt-8 pb-28 sm:py-12">
         <div className="max-w-md w-full text-center">
           <div className={`w-16 h-16 mx-auto mb-6 rounded-2xl flex items-center justify-center ${
             currentStep === 1 ? 'bg-blue-600' : 'bg-[#161b22] border border-[#30363d]'
@@ -373,18 +372,16 @@ export default function OnboardingPage() {
             {step.icon}
           </div>
 
-          <h2 className="text-2xl font-bold mb-3">
-            {currentStep === 1 ? `Welcome to FunderMatch!` : `Step ${currentStep}: ${step.title}`}
-          </h2>
-          <p className="text-gray-400 mb-8 leading-relaxed">{step.description}</p>
+          <h1 className="text-2xl font-bold mb-6">
+            {currentStep === 1 ? 'Welcome to FunderMatch' : step.title}
+          </h1>
 
           {currentStep === 1 && (
             <div className="text-left bg-[#161b22] border border-[#30363d] rounded-lg p-4 mb-8">
-              <p className="text-sm text-gray-300 mb-3">In the next few steps, you'll:</p>
               {STEPS.slice(1).map(s => (
                 <div key={s.num} className="flex items-center gap-3 py-1.5">
-                  <span className="w-5 h-5 bg-[#30363d] rounded-full text-[10px] flex items-center justify-center text-gray-400">{s.num}</span>
-                  <span className="text-sm text-gray-400">{s.title}: {s.description.split('.')[0]}</span>
+                  <span className="w-6 h-6 shrink-0 bg-[#30363d] rounded-full text-xs font-semibold flex items-center justify-center text-gray-300">{cloneElement(s.icon, { size: 14 })}</span>
+                  <span className="text-sm text-gray-300">{s.description.split('.')[0]}</span>
                 </div>
               ))}
             </div>
@@ -392,38 +389,46 @@ export default function OnboardingPage() {
 
           {currentStep === 2 && (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5 mb-6 text-left space-y-4">
-              <p className="text-sm font-semibold text-white">Organization Profile</p>
-              <input type="text" placeholder="Organization name" aria-label="Organization name"
+              <div>
+              <label htmlFor="ob-name" className="text-xs text-gray-300 mb-1 block">Organization name</label>
+              <input id="ob-name" type="text"
                 value={orgName} onChange={(e) => setOrgName(e.target.value)}
                 className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
-              <input type="text" placeholder="Mission statement" aria-label="Mission statement"
+              </div>
+              <div>
+              <label htmlFor="ob-mission" className="text-xs text-gray-300 mb-1 block">Mission statement</label>
+              <input id="ob-mission" type="text"
                 value={missionStatement} onChange={(e) => setMissionStatement(e.target.value)}
                 className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
-              <div className="grid grid-cols-3 gap-3">
-                <input type="text" placeholder="City" aria-label="City"
-                  value={city} onChange={(e) => setCity(e.target.value)}
-                  className="bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
-                <input type="text" placeholder="County" aria-label="County"
-                  value={county} onChange={(e) => setCounty(e.target.value)}
-                  className="bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
-                <input type="text" placeholder="State" aria-label="State" maxLength={2}
-                  value={stateAbbr} onChange={(e) => setStateAbbr(e.target.value.toUpperCase())}
-                  className="bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
               </div>
-              <p className="text-[11px] text-gray-500">
-                County-level location helps us match you to local funders that fund specifically in your area (FM-IC-ONB-003).
-              </p>
-              <select aria-label="Organization type"
+              <div className="grid grid-cols-3 gap-3">
+                <div><label htmlFor="ob-city" className="text-xs text-gray-300 mb-1 block">City</label>
+                <input id="ob-city" type="text"
+                  value={city} onChange={(e) => setCity(e.target.value)}
+                  className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" /></div>
+                <div><label htmlFor="ob-county" className="text-xs text-gray-300 mb-1 block">County</label>
+                <input id="ob-county" type="text"
+                  value={county} onChange={(e) => setCounty(e.target.value)}
+                  className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" /></div>
+                <div><label htmlFor="ob-state" className="text-xs text-gray-300 mb-1 block">State</label>
+                <input id="ob-state" type="text" maxLength={2}
+                  value={stateAbbr} onChange={(e) => setStateAbbr(e.target.value.toUpperCase())}
+                  className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" /></div>
+              </div>
+              <div>
+              <label htmlFor="ob-type" className="text-xs text-gray-300 mb-1 block">Organization type</label>
+              <select id="ob-type"
                 value={orgType} onChange={(e) => setOrgType(e.target.value)}
                 className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm">
-                <option value="">Select organization type...</option>
+                <option value="">Select...</option>
                 <option value="501c3">501(c)(3) Public Charity</option>
                 <option value="501c4">501(c)(4) Social Welfare</option>
                 <option value="foundation">Private Foundation</option>
                 <option value="fiscal">Fiscal Sponsorship</option>
               </select>
+              </div>
               <div>
-                <p className="text-xs font-medium text-gray-300 mb-2">Fields of work <span className="text-gray-500 font-normal">(plain-language, pick any that apply)</span></p>
+                <p className="text-xs font-medium text-gray-300 mb-2">Fields of work <span className="text-gray-400 font-normal">(pick any)</span></p>
                 <div className="flex flex-wrap gap-2">
                   {FIELDS_OF_WORK_OPTIONS.map((label) => {
                     const selected = fieldsOfWork.includes(label);
@@ -448,37 +453,38 @@ export default function OnboardingPage() {
               {isSaving && (
                 <p className="text-xs text-gray-500">Saving your profile...</p>
               )}
-              <p className="text-xs text-gray-500">This info helps us match you with relevant funders. You can update it later in Settings.</p>
             </div>
           )}
 
           {currentStep === 3 && (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5 mb-6 text-left space-y-4">
-              <p className="text-sm font-semibold text-white">Create Your First Project</p>
-              <input type="text" placeholder="Project name (e.g., Youth STEM Education Program)"
-                aria-label="Project name"
+              <div>
+              <label htmlFor="ob-project" className="text-xs text-gray-300 mb-1 block">Project name</label>
+              <input id="ob-project" type="text" placeholder="Youth STEM Education Program"
                 value={projectName}
                 onChange={(e) => { setProjectName(e.target.value); setProjectError(null); }}
                 className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
-              <textarea placeholder="Brief project description — what does it do and who does it serve?"
-                aria-label="Project description"
+              </div>
+              <div>
+              <label htmlFor="ob-project-desc" className="text-xs text-gray-300 mb-1 block">What does it do, and who does it serve?</label>
+              <textarea id="ob-project-desc"
                 rows={3}
                 value={projectDescription}
                 onChange={(e) => setProjectDescription(e.target.value)}
                 className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500 resize-none" />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-gray-500 mb-1 block">Target funding</label>
-                  <input type="text" placeholder="$50,000"
-                    aria-label="Target funding"
+                  <label htmlFor="ob-target" className="text-xs text-gray-300 mb-1 block">Target funding</label>
+                  <input id="ob-target" type="text" placeholder="$50,000"
                     value={targetFunding}
                     onChange={(e) => setTargetFunding(e.target.value)}
                     className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500" />
                 </div>
                 <div>
-                  <label className="text-xs text-gray-500 mb-1 block">Focus area</label>
+                  <label htmlFor="ob-focus" className="text-xs text-gray-300 mb-1 block">Focus area</label>
                   <select
-                    aria-label="Focus area"
+                    id="ob-focus"
                     value={focusArea}
                     onChange={(e) => setFocusArea(e.target.value)}
                     className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm">
@@ -498,14 +504,12 @@ export default function OnboardingPage() {
               {isCreatingProject && (
                 <p className="text-xs text-gray-500">Creating your project...</p>
               )}
-              <p className="text-xs text-gray-500">We'll use this to find funders that match your project's mission.</p>
             </div>
           )}
 
           {currentStep === 4 && (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5 mb-6 text-left space-y-4">
-              <p className="text-sm font-semibold text-white">Review Your Top Matches</p>
-              <p className="text-xs text-gray-500">Based on your project, here are example funders our AI would find for you:</p>
+              <p className="text-sm text-gray-300">An example of what your matches will look like:</p>
               {[
                 { name: 'Community Foundation', type: 'Foundation', match: '95%', focus: 'Education & Youth' },
                 { name: 'Regional Health Trust', type: 'Trust', match: '88%', focus: 'Community Health' },
@@ -519,13 +523,11 @@ export default function OnboardingPage() {
                   <span className="text-sm font-bold text-green-400">{funder.match}</span>
                 </div>
               ))}
-              <p className="text-xs text-gray-500">After setup, you'll see real matches based on your organization's data.</p>
             </div>
           )}
 
           {currentStep === 5 && (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5 mb-6 text-left space-y-3">
-              <p className="text-sm font-semibold text-white">You're All Set!</p>
               <div className="space-y-2">
                 {[
                   'Track funders in your personalized pipeline',
@@ -545,18 +547,18 @@ export default function OnboardingPage() {
 
           <div className="flex items-center justify-between">
             <button onClick={handleBack} disabled={currentStep === 1}
-              className="flex items-center gap-1 text-sm text-gray-500 hover:text-white disabled:opacity-30 transition-colors">
+              className="flex items-center gap-1 min-h-11 text-sm text-gray-400 hover:text-white disabled:invisible transition-colors">
               <ArrowLeft size={16} /> Back
             </button>
             <button onClick={handleNext}
               disabled={isCreatingProject || isSaving}
-              className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+              className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
               {isCreatingProject ? 'Creating...' : currentStep >= 5 ? 'Finish Setup' : 'Continue'} <ArrowRight size={16} />
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </main>
 
       {/* AI Grant Strategy Advisor — collapsible chat panel */}
       <OnboardingAdvisor

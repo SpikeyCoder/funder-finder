@@ -100,18 +100,16 @@ function getTechnicalContext(recentErrors: CapturedError[]): TechnicalContext {
 
 /**
  * Capture a screenshot of document.body while temporarily hiding the bug-report
- * overlay, backdrop, and floating button so the image shows the clean page.
+ * overlay and backdrop so the image shows the clean page.
  */
 async function captureScreenshot(): Promise<Blob | null> {
   try {
     const html2canvas = (await import('html2canvas')).default;
 
-    // Collect every element we need to hide: the modal backdrop, the floating
-    // bug button, and any other portal overlays rendered by this component.
-    // They all live inside portals or are fixed-position children of <body>.
+    // The modal and its backdrop live in a portal under <body>.
     const elemsToHide: HTMLElement[] = [];
     document.querySelectorAll<HTMLElement>(
-      '[data-bug-report-overlay], [data-bug-report-button]',
+      '[data-bug-report-overlay]',
     ).forEach((el) => elemsToHide.push(el));
 
     // Hide them
@@ -224,6 +222,12 @@ export default function BugReportButton() {
     setErrorMessage('');
   }, []);
 
+  // "Report a bug" in the nav. A floating button would sit on top of page content.
+  useEffect(() => {
+    window.addEventListener('fm:report-bug', handleOpen);
+    return () => window.removeEventListener('fm:report-bug', handleOpen);
+  }, [handleOpen]);
+
   const handleClose = useCallback(() => {
     if (isSubmitting) return;
     setIsOpen(false);
@@ -236,6 +240,13 @@ export default function BugReportButton() {
       setErrorMessage('');
     }, 200);
   }, [isSubmitting]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') handleClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, handleClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -288,18 +299,6 @@ export default function BugReportButton() {
 
   // ── Floating Button ───────────────────────────────────────────────
 
-  const floatingButton = (
-    <button
-      onClick={handleOpen}
-      data-bug-report-button
-      className="fixed bottom-6 left-6 z-40 bg-[#1f6feb] hover:bg-[#388bfd] text-white rounded-full p-3 shadow-lg shadow-black/40 transition-all duration-200 hover:scale-110 focus:outline-hidden focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 focus:ring-offset-[#0d1117] group"
-      aria-label="Report a bug or request a feature"
-      title="Report a bug or request a feature"
-    >
-      <Bug size={20} />
-    </button>
-  );
-
   // ── Modal ─────────────────────────────────────────────────────────
 
   const modal = isOpen
@@ -311,12 +310,12 @@ export default function BugReportButton() {
             if (e.target === e.currentTarget) handleClose();
           }}
         >
-          <div className="relative w-full max-w-md bg-[#161b22] border border-[#30363d] rounded-2xl p-6 shadow-2xl animate-[slideUp_0.2s_ease-out]">
+          <div role="dialog" aria-modal="true" aria-labelledby="bug-report-title" className="relative w-full max-w-md bg-[#161b22] border border-[#30363d] rounded-2xl p-6 shadow-2xl animate-[slideUp_0.2s_ease-out]">
             {/* Close button */}
             <button
               onClick={handleClose}
               disabled={isSubmitting}
-              className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors disabled:opacity-50"
+              className="absolute top-3 right-3 p-2 text-gray-400 hover:text-white transition-colors disabled:opacity-50"
               aria-label="Close"
             >
               <X size={18} />
@@ -331,7 +330,7 @@ export default function BugReportButton() {
                 )}
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-white">
+                <h2 id="bug-report-title" className="text-lg font-semibold text-white">
                   {isFeatureRequest ? 'Feature Request' : 'Report a Bug'}
                 </h2>
                 <p className="text-xs text-gray-400">
@@ -365,6 +364,7 @@ export default function BugReportButton() {
                       : 'Describe the bug or issue you experienced...'
                   }
                   required
+                  autoFocus
                   rows={4}
                   maxLength={1000}
                   disabled={isSubmitting}
@@ -397,10 +397,7 @@ export default function BugReportButton() {
                     />
                     <span>
                       <Camera size={14} className="inline mr-1 opacity-60" />
-                      Include a screenshot
-                      <span className="block text-xs text-gray-400">
-                        Captures the visible page content
-                      </span>
+                      Include a screenshot of this page
                     </span>
                   </label>
                 </div>
@@ -438,7 +435,6 @@ export default function BugReportButton() {
 
   return (
     <>
-      {floatingButton}
       {modal}
     </>
   );

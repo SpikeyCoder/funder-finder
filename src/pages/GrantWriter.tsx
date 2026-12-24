@@ -587,7 +587,7 @@ export default function GrantWriter() {
   return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white py-12 px-6">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] text-white py-12 px-6">
       <div className="max-w-3xl mx-auto">
         {/* Back */}
         <button
@@ -730,7 +730,6 @@ export default function GrantWriter() {
                     }}
                     role="button"
                     tabIndex={0}
-                    aria-label="Upload supporting documents (PDF, DOCX, or TXT)"
                   >
                     <Upload
                       size={24}
@@ -1035,11 +1034,6 @@ export default function GrantWriter() {
               Generate Grant Draft
             </button>
 
-            <p className="text-xs text-gray-400 text-center">
-              {uploadedFiles.length > 0
-                ? `Style will match your ${uploadedFiles.length} uploaded grant${uploadedFiles.length !== 1 ? 's' : ''}. Deep research included automatically.`
-                : 'Deep research included automatically. Upload past grants to match your writing style.'}
-            </p>
           </div>
         )}
 
@@ -1244,7 +1238,7 @@ export default function GrantWriter() {
           </div>
         )}
       </div>
-    </div>
+    </main>
     </>
   );
 }
