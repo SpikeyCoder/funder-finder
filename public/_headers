@@ -42,3 +42,7 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: credentialless
   Cross-Origin-Resource-Policy: same-origin
+
+# The logo in our emails, which webmail loads from its own site
+/email-logo.png
+  ! Cross-Origin-Resource-Policy

@@ -12,6 +12,12 @@ export function escapeHtml(input: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+/** `link` if it leads to FunderMatch, else the dashboard. Not escaped. */
+export function siteLink(link: unknown): string {
+  const url = String(link ?? '');
+  return url.startsWith(SITE) ? url : `${SITE}dashboard`;
+}
+
 /** A payload whose text can go into HTML. Its link always leads to FunderMatch. */
 // deno-lint-ignore no-explicit-any
 export function htmlPayload(payload: any): any {
@@ -19,8 +25,7 @@ export function htmlPayload(payload: any): any {
   for (const [key, value] of Object.entries(payload ?? {})) {
     safe[key] = typeof value === 'string' ? escapeHtml(value) : value;
   }
-  const link = String(payload?.link ?? '');
-  safe.link = escapeHtml(link.startsWith(SITE) ? link : `${SITE}dashboard`);
+  safe.link = escapeHtml(siteLink(payload?.link));
   return safe;
 }
 
@@ -34,11 +39,4 @@ export function subjectLine(subject: string): string {
 export function isEmailAddress(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 254 &&
     /^[^\s@,;:<>()"\\[\]]+@[^\s@,;:<>()"\\[\]]+\.[^\s@,;:<>()"\\[\].]{2,}$/.test(value);
-}
-
-/** An email's HTML with a link to turn these emails off, unless it has one. */
-export function withPreferencesLink(html: string): string {
-  if (html.includes(`${SITE}settings"`)) return html;
-  return `${html}
-        <p style="color:#6b7280;font-size:12px;">You're getting this because reminder emails are on. <a href="${SITE}settings" style="color:#2563eb;">Manage email preferences</a>.</p>`;
 }
