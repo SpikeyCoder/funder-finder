@@ -5,6 +5,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { sanitiseError } from "../_shared/errors.ts";
 import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
 
@@ -215,7 +216,7 @@ Deno.serve(async (req: Request) => {
       query = query.range(from, from + perPage - 1);
 
       const { data: grants, error, count } = await query;
-      if (error) return errorResponse(req, error.message, 500, { stage, details: error });
+      if (error) return errorResponse(req, sanitiseError(error), 500, { stage });
 
       if (isExport) {
         const csvHeader = 'Funder Name,Grant Title,Status,Amount,Deadline,Notes,URL,Source,Added,Updated';
@@ -296,7 +297,7 @@ Deno.serve(async (req: Request) => {
             if (error) throw error;
             imported.push(data);
           } catch (err: any) {
-            errors.push({ row: i + 1, error: err.message });
+            errors.push({ row: i + 1, error: sanitiseError(err, 'Could not import this row') });
           }
         }
 
@@ -333,7 +334,7 @@ Deno.serve(async (req: Request) => {
           .eq('id', body.status_id)
           .eq('user_id', access.ownerId)
           .maybeSingle();
-        if (statusError) return errorResponse(req, statusError.message, 500, { stage });
+        if (statusError) return errorResponse(req, sanitiseError(statusError), 500, { stage });
         if (!status) return errorResponse(req, 'Status not found');
         statusId = body.status_id;
       } else {
@@ -362,7 +363,7 @@ Deno.serve(async (req: Request) => {
         source: source || (is_external ? 'manual' : 'search'),
         is_external: is_external || false,
       }).select('*, pipeline_statuses(name, slug, color, is_terminal)').single();
-      if (error) return errorResponse(req, error.message, 500, { stage, details: error });
+      if (error) return errorResponse(req, sanitiseError(error), 500, { stage });
 
       // Fire-and-forget: auto-fetch deadline from funder's website
       if (grant && funder_ein && !deadline) {
@@ -401,7 +402,7 @@ Deno.serve(async (req: Request) => {
           .eq('id', body.status_id)
           .eq('user_id', access.ownerId)
           .maybeSingle();
-        if (statusError) return errorResponse(req, statusError.message, 500, { stage });
+        if (statusError) return errorResponse(req, sanitiseError(statusError), 500, { stage });
         if (!status) return errorResponse(req, 'Status not found');
         updates.status_id = body.status_id;
       } else if (body.status_slug) {
@@ -421,9 +422,10 @@ Deno.serve(async (req: Request) => {
         .update(updates)
         .eq('id', grantId)
         .eq('project_id', access.projectId)
+        .setHeader('x-acting-user', userId) // for the status history
         .select('*, pipeline_statuses(name, slug, color, is_terminal)')
         .single();
-      if (error) return errorResponse(req, error.message, 500, { stage, details: error });
+      if (error) return errorResponse(req, sanitiseError(error), 500, { stage });
       if (!grant) return errorResponse(req, 'Grant not found', 404);
       if (before) {
         const changes = [
@@ -455,7 +457,7 @@ Deno.serve(async (req: Request) => {
         .delete()
         .eq('id', grantId)
         .eq('project_id', access.projectId);
-      if (error) return errorResponse(req, error.message, 500, { stage, details: error });
+      if (error) return errorResponse(req, sanitiseError(error), 500, { stage });
       return jsonResponse(req, { success: true });
     }
 
@@ -463,6 +465,7 @@ Deno.serve(async (req: Request) => {
   } catch (err: any) {
     console.error('tracked-grants error at stage', stage, ':', err);
     const message = err?.message || 'Internal server error';
-    return errorResponse(req, message, statusForAuthError(message), { stage });
+    const status = statusForAuthError(message);
+    return errorResponse(req, status === 401 ? message : sanitiseError(err), status, { stage });
   }
 });

@@ -18,17 +18,6 @@ export function siteLink(link: unknown): string {
   return url.startsWith(SITE) ? url : `${SITE}dashboard`;
 }
 
-/** A payload whose text can go into HTML. Its link always leads to FunderMatch. */
-// deno-lint-ignore no-explicit-any
-export function htmlPayload(payload: any): any {
-  const safe: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(payload ?? {})) {
-    safe[key] = typeof value === 'string' ? escapeHtml(value) : value;
-  }
-  safe.link = escapeHtml(siteLink(payload?.link));
-  return safe;
-}
-
 /** A subject on one line, at most 200 characters. */
 export function subjectLine(subject: string): string {
   const line = subject.replace(/\s+/g, ' ').trim();

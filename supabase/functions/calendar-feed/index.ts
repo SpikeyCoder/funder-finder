@@ -7,6 +7,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { sanitiseError } from "../_shared/errors.ts";
 import { ipRateLimit } from "../_shared/rate_limit.ts";
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
@@ -256,7 +257,7 @@ Deno.serve(async (req: Request) => {
         .select('*, projects(name)')
         .eq('user_id', userId);
 
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       return jsonResponse(req, feeds || []);
     }
 
@@ -273,7 +274,7 @@ Deno.serve(async (req: Request) => {
           .eq('id', projectId)
           .eq('user_id', userId)
           .maybeSingle();
-        if (projectError) return errorResponse(req, projectError.message, 500);
+        if (projectError) return errorResponse(req, sanitiseError(projectError), 500);
         if (!project) return errorResponse(req, 'Project not found', 404);
       }
 
@@ -288,7 +289,7 @@ Deno.serve(async (req: Request) => {
         include_compliance: includeCompliance,
       }).select().single();
 
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
 
       const feedUrl = `${SUPABASE_URL}/functions/v1/calendar-feed?token=${token}`;
       return jsonResponse(req, { ...feed, feed_url: feedUrl }, 201);
@@ -305,13 +306,14 @@ Deno.serve(async (req: Request) => {
         .eq('id', feedId)
         .eq('user_id', userId);
 
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       return jsonResponse(req, { success: true });
     }
 
     return errorResponse(req, 'Method not allowed', 405);
   } catch (err: any) {
     const msg = err instanceof Error ? err.message : String(err);
-    return errorResponse(req, msg, statusForAuthError(msg));
+    const status = statusForAuthError(msg);
+    return errorResponse(req, status === 401 ? msg : sanitiseError(err), status);
   }
 });

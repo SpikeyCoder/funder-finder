@@ -4,6 +4,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { sanitiseError } from "../_shared/errors.ts";
 import { isEmailAddress } from "../_shared/email_text.ts";
 import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
@@ -69,7 +70,7 @@ Deno.serve(async (req: Request) => {
           .select('*, tracked_grants(funder_name, grant_title, deadline), projects(name)')
           .or(`user_id.eq.${userId},assignee_user_id.eq.${userId}`)
           .order('due_date', { ascending: true, nullsFirst: false });
-        if (error) return errorResponse(req, error.message, 500);
+        if (error) return errorResponse(req, sanitiseError(error), 500);
         const now = new Date();
         const today = now.toISOString().split('T')[0];
         const weekEnd = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -90,7 +91,7 @@ Deno.serve(async (req: Request) => {
           .eq('tracked_grant_id', grantId)
           .order('is_overdue', { ascending: false })
           .order('due_date', { ascending: true, nullsFirst: false });
-        if (error) return errorResponse(req, error.message, 500);
+        if (error) return errorResponse(req, sanitiseError(error), 500);
         return jsonResponse(req, tasks || []);
       }
       return errorResponse(req, 'grant_id or my_tasks=true required');
@@ -115,7 +116,7 @@ Deno.serve(async (req: Request) => {
         due_date: due_date || null,
         status: 'todo',
       }).select().single();
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       await notifyAssignee(supabase, task, null, userId);
       return jsonResponse(req, task, 201);
     }
@@ -128,7 +129,7 @@ Deno.serve(async (req: Request) => {
       if (problem) return errorResponse(req, problem);
       const { data: existing, error: existingError } = await supabase
         .from('tasks').select('project_id, assignee_user_id').eq('id', taskId).maybeSingle();
-      if (existingError) return errorResponse(req, existingError.message, 500);
+      if (existingError) return errorResponse(req, sanitiseError(existingError), 500);
       const access = existing && await projectAccess(supabase, existing.project_id, userId);
       if (!access) return errorResponse(req, 'Task not found', 404);
       // Someone who only views the project can still finish a task assigned to them
@@ -150,7 +151,7 @@ Deno.serve(async (req: Request) => {
         .eq('id', taskId)
         .select()
         .single();
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       if (!task) return errorResponse(req, 'Task not found', 404);
       await notifyAssignee(supabase, task, existing.assignee_user_id, userId);
       return jsonResponse(req, task);
@@ -161,12 +162,12 @@ Deno.serve(async (req: Request) => {
       if (!taskId) return errorResponse(req, 'Task ID required');
       const { data: existing, error: existingError } = await supabase
         .from('tasks').select('project_id').eq('id', taskId).maybeSingle();
-      if (existingError) return errorResponse(req, existingError.message, 500);
+      if (existingError) return errorResponse(req, sanitiseError(existingError), 500);
       const access = existing && await projectAccess(supabase, existing.project_id, userId);
       if (!access) return errorResponse(req, 'Task not found', 404);
       if (!access.canEdit) return errorResponse(req, "You can't edit this project", 403);
       const { error } = await supabase.from('tasks').delete().eq('id', taskId);
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       return jsonResponse(req, { success: true });
     }
 
@@ -174,6 +175,7 @@ Deno.serve(async (req: Request) => {
   } catch (err: any) {
     console.error('grant-tasks error:', err);
     const msg = err?.message || 'Internal server error';
-    return errorResponse(req, msg, statusForAuthError(msg));
+    const status = statusForAuthError(msg);
+    return errorResponse(req, status === 401 ? msg : sanitiseError(err), status);
   }
 });

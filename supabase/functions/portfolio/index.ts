@@ -4,6 +4,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { sanitiseError } from "../_shared/errors.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -35,7 +36,7 @@ Deno.serve(async (req: Request) => {
       .select('*, pipeline_statuses(name, slug, color, is_terminal), projects(name)')
       .eq('user_id', userId)
       .order('updated_at', { ascending: false });
-    if (grantsError) return errorResponse(req, grantsError.message, 500);
+    if (grantsError) return errorResponse(req, sanitiseError(grantsError), 500);
     const grants = allGrants || [];
 
     const totalTracked = grants.length;
@@ -161,6 +162,7 @@ Deno.serve(async (req: Request) => {
   } catch (err: any) {
     console.error('portfolio error:', err);
     const msg = err?.message || 'Internal server error';
-    return errorResponse(req, msg, statusForAuthError(msg));
+    const status = statusForAuthError(msg);
+    return errorResponse(req, status === 401 ? msg : sanitiseError(err), status);
   }
 });

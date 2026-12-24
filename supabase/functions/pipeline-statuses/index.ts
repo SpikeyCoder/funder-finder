@@ -4,6 +4,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { sanitiseError } from "../_shared/errors.ts";
 import { projectAccess } from "../_shared/project_access.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
@@ -61,7 +62,7 @@ Deno.serve(async (req: Request) => {
         .select('*')
         .eq('user_id', ownerId)
         .order('sort_order', { ascending: true });
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       return jsonResponse(req, data || []);
     }
 
@@ -90,7 +91,7 @@ Deno.serve(async (req: Request) => {
         })
         .select()
         .single();
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       return jsonResponse(req, data, 201);
     }
 
@@ -125,7 +126,7 @@ Deno.serve(async (req: Request) => {
         .eq('user_id', userId)
         .select()
         .single();
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       return jsonResponse(req, data);
     }
 
@@ -164,20 +165,22 @@ Deno.serve(async (req: Request) => {
           .eq('id', reassignTo)
           .eq('user_id', userId)
           .maybeSingle();
-        if (targetError) return errorResponse(req, targetError.message, 500);
+        if (targetError) return errorResponse(req, sanitiseError(targetError), 500);
         if (!target) return errorResponse(req, 'Status not found', 404);
-        await supabase
+        const { error: moveError } = await supabase
           .from('tracked_grants')
           .update({ status_id: reassignTo })
           .eq('status_id', statusId)
-          .eq('user_id', userId);
+          .eq('user_id', userId)
+          .setHeader('x-acting-user', userId); // for the status history
+        if (moveError) return errorResponse(req, sanitiseError(moveError), 500);
       }
       const { error } = await supabase
         .from('pipeline_statuses')
         .delete()
         .eq('id', statusId)
         .eq('user_id', userId);
-      if (error) return errorResponse(req, error.message, 500);
+      if (error) return errorResponse(req, sanitiseError(error), 500);
       return jsonResponse(req, { success: true });
     }
 
@@ -185,6 +188,7 @@ Deno.serve(async (req: Request) => {
   } catch (err: any) {
     console.error('pipeline-statuses error:', err);
     const msg = err?.message || 'Internal server error';
-    return errorResponse(req, msg, statusForAuthError(msg));
+    const status = statusForAuthError(msg);
+    return errorResponse(req, status === 401 ? msg : sanitiseError(err), status);
   }
 });

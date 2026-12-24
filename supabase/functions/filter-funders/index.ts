@@ -68,6 +68,24 @@ Deno.serve(async (req: Request) => {
       counties = [],
     } = filters;
 
+    // The funders matched to one of the caller's projects, or to any of them,
+    // that give to organizations like theirs
+    let peerEins: string[] | null = null;
+    if (gives_to_peers) {
+      if (!userToken) {
+        const status = statusForAuthError(authError);
+        return new Response(
+          JSON.stringify({ error: status === 401 ? 'Authentication required for peer filtering' : authError }),
+          { status, headers: { ...corsHeaders(req), 'Content-Type': 'application/json' } },
+        );
+      }
+      let matches = userClient(userToken).from('project_matches').select('funder_ein').eq('gives_to_peers', true);
+      if (project_id) matches = matches.eq('project_id', project_id);
+      const { data: peerMatches, error: peerError } = await matches;
+      if (peerError) throw peerError;
+      peerEins = [...new Set((peerMatches ?? []).map((m) => m.funder_ein as string))];
+    }
+
     const { data, error } = await supabase.rpc('filter_funders_grant_level', {
       p_query: query ?? null,
       p_states_csv: toCsv(states),
@@ -85,6 +103,7 @@ Deno.serve(async (req: Request) => {
       p_sort_order: sort_order ?? 'desc',
       p_page: page ?? 1,
       p_per_page: per_page ?? 25,
+      p_eins: peerEins,
     });
 
     if (error) {
@@ -95,40 +114,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    let filteredResults = data || [];
-    let finalTotal =
+    const filteredResults = data || [];
+    const finalTotal =
       filteredResults.length > 0
         ? Number((filteredResults[0] as Record<string, unknown>).total_count ?? 0)
         : 0;
-
-    if (project_id && gives_to_peers) {
-      if (!userToken) {
-        const status = statusForAuthError(authError);
-        return new Response(
-          JSON.stringify({ error: status === 401 ? 'Authentication required for peer filtering' : authError }),
-          {
-            status,
-            headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
-          }
-        );
-      }
-
-      const { data: peerMatches, error: peerError } = await userClient(userToken)
-        .from('project_matches')
-        .select('funder_ein')
-        .eq('project_id', project_id)
-        .eq('gives_to_peers', true);
-      if (peerError) throw peerError;
-
-      if (peerMatches && peerMatches.length > 0) {
-        const peerEins = new Set(peerMatches.map((m: any) => m.funder_ein));
-        filteredResults = filteredResults.filter((r: any) => peerEins.has(r.ein));
-        finalTotal = filteredResults.length;
-      } else {
-        filteredResults = [];
-        finalTotal = 0;
-      }
-    }
 
     const formattedResults = filteredResults.map((r: any) => ({
       ein: r.ein,
@@ -158,9 +148,8 @@ Deno.serve(async (req: Request) => {
       }
     );
   } catch (err) {
-    console.error('filter-funders error:', err);
     return new Response(
-      JSON.stringify({ error: 'Internal server error', details: String(err) }),
+      JSON.stringify({ error: sanitiseError(err) }),
       {
         status: 500,
         headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
