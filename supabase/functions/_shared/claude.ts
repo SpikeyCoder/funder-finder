@@ -1,6 +1,6 @@
 /**
  * claude.ts — Shared Claude Messages API settings and response parsing for
- * the grant writer's three calls (style analysis, fallback research, draft).
+ * the draft writers' calls (style analysis, fallback research, drafts).
  */
 
 /**
@@ -52,8 +52,8 @@ export function textFromMessage(
 
 export type DraftEvent = { text: string } | { error: string };
 
-const CUT_OFF_NOTICE =
-  '\n\n**This draft was cut off because it reached the length limit. Please review the ending before you use it.**\n';
+export const CUT_OFF_NOTICE =
+  '\n\n**This draft was cut off, so it has no list of the details that were filled in for you. Check every figure, date and plan before you use it.**\n';
 
 /**
  * What one line of Claude's event stream means for the client, or null when
