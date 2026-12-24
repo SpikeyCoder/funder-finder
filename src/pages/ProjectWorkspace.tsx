@@ -14,6 +14,7 @@ import { friendlyError } from '../lib/friendlyErrors';
 import type { PipelineStatus, TrackedGrant, GrantTask, ComplianceRequirement, ComplianceDeliverable, ComplianceAttachment } from '../types';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 import { NTEE_CATEGORIES, nteeLabel, projectMission } from '../lib/nteeCategories';
+import { saveMatches } from '../lib/projectMatches';
 
 const MATCH_FUNDERS_URL = `${SUPABASE_URL}/functions/v1/match-funders`;
 const SUGGEST_PEERS_URL = `${SUPABASE_URL}/functions/v1/suggest-peers`;
@@ -155,6 +156,8 @@ export default function ProjectWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [computing, setComputing] = useState(false);
+  // The new project pages say so when they could not find or save its matches
+  const [matchesFailedFor, setMatchesFailedFor] = useState(location.state?.matchesFailed ? id : undefined);
 
   // Grant detail drawer
   const [selectedGrant, setSelectedGrant] = useState<TrackedGrant | null>(null);
@@ -437,11 +440,15 @@ export default function ProjectWorkspace() {
     }
   };
 
+  // Saving the settings can start a second run while one is going: the latest wins
+  const latestCompute = useRef(0);
+
   const computeMatches = async (proj?: Project) => {
     const p = proj || project;
     if (!p || !id) return;
+    const run = ++latestCompute.current;
     try {
-      setComputing(true); setMatchesLoading(true); setError(null);
+      setComputing(true); setMatchesLoading(true); setError(null); setMatchesFailedFor(undefined);
       const headers = await getEdgeFunctionHeaders();
       const states = p.location_scope?.map(l => l.state) || [];
 
@@ -461,37 +468,24 @@ export default function ProjectWorkspace() {
       }
 
       const data = await res.json();
-      const results = Array.isArray(data.results) ? data.results : [];
-
-      if (results.length > 0) {
-        await supabase.from('project_matches').delete().eq('project_id', id);
-        const rows = results.slice(0, 50).map((r: any) => ({
-          project_id: id,
-          funder_ein: r.foundation_ein || r.id || '',
-          funder_name: r.name || r.foundation_ein || '',
-          match_score: Math.round((r.fit_score || 0) * 100),
-          match_reasons: r.fit_explanation || null,
-          gives_to_peers: (r.peer_match_count || 0) > 0,
-          computed_at: new Date().toISOString(),
-        }));
-        const validRows = rows.filter((r: any) => r.funder_ein);
-        if (validRows.length > 0) {
-          const { error: insertError } = await supabase.from('project_matches').insert(validRows);
-          if (insertError?.message?.includes('funder_name')) {
-            const fallbackRows = validRows.map(({ funder_name, ...rest }: any) => rest);
-            await supabase.from('project_matches').insert(fallbackRows);
-          }
-        }
+      if (run !== latestCompute.current) return;
+      let saveError: unknown = null;
+      try {
+        await saveMatches(supabase, id, Array.isArray(data.results) ? data.results : []);
+      } catch (err) {
+        saveError = err;
       }
 
-      const { data: matchesData } = await supabase
+      // Even after a failed save, show what is saved now
+      const { data: matchesData, error: loadError } = await supabase
         .from('project_matches').select('*').eq('project_id', id).order('match_score', { ascending: false });
-      setMatches(matchesData || []);
+      if (!loadError) setMatches(matchesData || []);
+      if (saveError || loadError) throw saveError || loadError;
     } catch (err: any) {
       console.error('Error computing matches:', err);
-      setError(err.message || 'Failed to compute matches.');
+      if (run === latestCompute.current) setError(err.message || 'Failed to compute matches.');
     } finally {
-      setComputing(false); setMatchesLoading(false);
+      if (run === latestCompute.current) { setComputing(false); setMatchesLoading(false); }
     }
   };
 
@@ -1204,17 +1198,17 @@ export default function ProjectWorkspace() {
     try {
       setSaving(true); setError(null);
       const locationScope = editStates.length > 0 ? editStates.map(s => ({ state: s })) : null;
-      const { error: updateError } = await supabase.from('projects').update({
+      const { data: saved, error: updateError } = await supabase.from('projects').update({
         name: editName.trim(), description: editDesc.trim() || null,
         location_scope: locationScope,
         fields_of_work: editNtee.length > 0 ? editNtee : null,
         funding_types: editFundingTypes.length > 0 ? editFundingTypes : null,
         budget_min: editBudgetMin ? parseInt(editBudgetMin) : null,
         budget_max: editBudgetMax ? parseInt(editBudgetMax) : null,
-      }).eq('id', id);
+      }).eq('id', id).select().single();
       if (updateError) throw updateError;
       await loadProjectData();
-      computeMatches().catch(err => console.warn('Match re-computation failed:', err));
+      computeMatches(saved).catch(err => console.warn('Match re-computation failed:', err));
     } catch (err) {
       console.error('Error saving project:', err);
       setError('Failed to save project.');
@@ -1367,7 +1361,11 @@ export default function ProjectWorkspace() {
                 </div>
               ) : matches.length === 0 ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
-                  <p className="text-gray-400">No matches yet.</p>
+                  <p className="text-gray-400">
+                    {matchesFailedFor === id
+                      ? 'We could not get matches for this project. Press Compute Matches to try again.'
+                      : 'No matches yet.'}
+                  </p>
                 </div>
               ) : (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-hidden">

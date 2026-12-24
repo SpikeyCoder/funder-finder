@@ -7,6 +7,7 @@ import NavBar from '../components/NavBar';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 import { safeSession } from '../lib/safeStorage';
 import { NTEE_CATEGORIES, fieldOfWorkLabel, projectMission } from '../lib/nteeCategories';
+import { saveMatches } from '../lib/projectMatches';
 
 const MATCH_FUNDERS_URL = `${SUPABASE_URL}/functions/v1/match-funders`;
 
@@ -218,6 +219,7 @@ export default function NewProjectPage() {
       if (insertError) throw insertError;
 
       // Trigger match computation and store results
+      let matchesFailed = false;
       try {
         const headers = await getEdgeFunctionHeaders();
         const matchRes = await fetch(MATCH_FUNDERS_URL, {
@@ -237,30 +239,15 @@ export default function NewProjectPage() {
           }),
         });
 
-        if (matchRes.ok) {
-          const matchData = await matchRes.json();
-          const results = Array.isArray(matchData.results) ? matchData.results : [];
-          if (results.length > 0) {
-            const rows = results.slice(0, 50).map((r: any) => ({
-              project_id: data.id,
-              funder_ein: r.foundation_ein || r.id || '',
-              funder_name: r.name || r.foundation_ein || '',
-              match_score: Math.round((r.fit_score || 0) * 100),
-              match_reasons: r.fit_explanation || null,
-              gives_to_peers: !!r.gives_to_peers,
-              computed_at: new Date().toISOString(),
-            }));
-            const validRows = rows.filter((r: any) => r.funder_ein);
-            if (validRows.length > 0) {
-              await supabase.from('project_matches').insert(validRows);
-            }
-          }
-        }
+        if (!matchRes.ok) throw new Error(`Match computation failed (${matchRes.status})`);
+        const matchData = await matchRes.json();
+        await saveMatches(supabase, data.id, Array.isArray(matchData.results) ? matchData.results : []);
       } catch (matchErr) {
+        matchesFailed = true;
         console.warn('Match computation failed (non-blocking):', matchErr);
       }
 
-      navigate(`/projects/${data.id}`);
+      navigate(`/projects/${data.id}`, { state: { matchesFailed } });
     } catch (err: any) {
       console.error('Error creating project:', err);
       const msg = err?.message || err?.error_description || 'Unknown error';
