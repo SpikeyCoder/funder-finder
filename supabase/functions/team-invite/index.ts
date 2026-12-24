@@ -18,7 +18,7 @@
 // returns more than one record. Tracked in compliance/risk-register.md.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { authFromRequest, adminClient as sharedAdminClient, statusForAuthError } from "../_shared/auth.ts";
+import { authFromRequest, adminClient as sharedAdminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
@@ -104,17 +104,16 @@ async function findAuthUserByEmail(email: string): Promise<{ id: string; email: 
   return null;
 }
 
-// Helper: verify the calling user is an admin (org owner or admin role).
+// Helper: verify the calling user is an admin: by role for anyone who
+// is or was a team's member, or as the owner of a project for someone never in one.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function isAdmin(supabase: any, userId: string): Promise<boolean> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('org_members')
-    .select('role')
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .eq('role', 'admin')
-    .limit(1);
-  if (data && data.length > 0) return true;
+    .select('role, status')
+    .eq('user_id', userId);
+  if (error) throw error;
+  if (data.length > 0) return data.some((m: { role: string; status: string }) => m.role === 'admin' && m.status === 'active');
   const { data: projects } = await supabase
     .from('projects')
     .select('id')
@@ -127,9 +126,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS(req) });
 
   let userId: string;
+  let token: string;
   try {
-    const auth = await authFromRequest(req);
-    userId = auth.userId;
+    ({ userId, token } = await authFromRequest(req));
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Missing Authorization';
     return json(req, { error: message }, statusForAuthError(message));
@@ -143,20 +142,21 @@ Deno.serve(async (req: Request) => {
       const url = new URL(req.url);
       const includeProjects = url.searchParams.get('include_projects') === 'true';
 
-      // RLS now scopes visibility to same-org members/invitations
-      // (org_scope SELECT policies, migration 20260511180000).
-      // No application-level user filter is needed here — adding one
-      // would re-narrow visibility to "rows the caller owns" and
-      // re-introduce the cross-admin blind spot the broadening fixed.
-      const { data: members } = await supabase
+      // Read as the caller: the org_scope SELECT policies (migration
+      // 20260511180000) show the members and invitations of their own team.
+      const asCaller = userClient(token);
+      const { data: members, error: membersError } = await asCaller
         .from('org_members')
         .select('*')
         .eq('status', 'active');
 
-      const { data: invitations } = await supabase
+      if (membersError) throw membersError;
+
+      const { data: invitations, error: invitationsError } = await asCaller
         .from('invitations')
         .select('*')
         .eq('status', 'pending');
+      if (invitationsError) throw invitationsError;
 
       const memberDetails = [];
       for (const m of members || []) {
@@ -300,11 +300,14 @@ Deno.serve(async (req: Request) => {
       const callerIsAdmin = await isAdmin(supabase, userId);
       if (!callerIsAdmin) return json(req, { error: 'Only admins can manage team members' }, 403);
 
-      const { data: target } = await supabase
+      // Read as the caller, who sees only their own team
+      const { data: target, error: targetError } = await userClient(token)
         .from('org_members')
         .select('*')
         .eq('id', member_id)
-        .single();
+        .neq('status', 'removed')
+        .maybeSingle();
+      if (targetError) throw targetError;
 
       if (!target) return json(req, { error: 'Member not found' }, 404);
 
@@ -316,10 +319,11 @@ Deno.serve(async (req: Request) => {
         if (target.user_id === userId) {
           return json(req, { error: 'You cannot remove yourself from the team' }, 400);
         }
-        await supabase
+        const { error } = await supabase
           .from('org_members')
           .update({ status: 'removed', updated_at: new Date().toISOString() })
           .eq('id', member_id);
+        if (error) throw error;
         return json(req, { success: true, message: 'Member removed' });
       }
 
@@ -327,10 +331,11 @@ Deno.serve(async (req: Request) => {
         if (!['admin', 'editor', 'viewer', 'partner'].includes(role)) {
           return json(req, { error: 'Invalid role' }, 400);
         }
-        await supabase
+        const { error } = await supabase
           .from('org_members')
           .update({ role, updated_at: new Date().toISOString() })
           .eq('id', member_id);
+        if (error) throw error;
         return json(req, { success: true, message: `Role updated to ${role}` });
       }
 

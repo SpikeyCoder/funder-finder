@@ -1,6 +1,6 @@
 import { sanitiseError } from '../_shared/errors.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { authFromRequest, adminClient, statusForAuthError } from '../_shared/auth.ts';
+import { authFromRequest, statusForAuthError, userClient } from '../_shared/auth.ts';
 import { corsHeaders as _corsHeaders } from '../_shared/cors.ts';
 
 const corsHeaders_OPTS = { methods: 'POST, OPTIONS' } as const;
@@ -23,11 +23,10 @@ Deno.serve(async (req: Request) => {
 
   try {
     // Auth is optional for public browse queries; peer filtering requires it.
-    let authenticatedUserId: string | null = null;
+    let userToken: string | null = null;
     let authError = 'Missing Authorization';
     try {
-      const { userId } = await authFromRequest(req);
-      authenticatedUserId = userId;
+      userToken = (await authFromRequest(req)).token;
     } catch (err) {
       // Auth is optional for public browse queries.
       if (err instanceof Error) authError = err.message;
@@ -39,9 +38,7 @@ Deno.serve(async (req: Request) => {
     // SELECT on this matview from `anon` and `authenticated` to keep it off
     // the public PostgREST surface. The matview holds only 990-derived
     // public funder data, so reading it from the function with elevated
-    // privileges is fine — auth-gated paths below (peer filtering, etc.)
-    // still use the service-role client filtered by user_id from the JWT
-    // so per-user authorization is unchanged.
+    // privileges is fine. Peer filtering below reads as the caller.
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
@@ -105,7 +102,7 @@ Deno.serve(async (req: Request) => {
         : 0;
 
     if (project_id && gives_to_peers) {
-      if (!authenticatedUserId) {
+      if (!userToken) {
         const status = statusForAuthError(authError);
         return new Response(
           JSON.stringify({ error: status === 401 ? 'Authentication required for peer filtering' : authError }),
@@ -116,13 +113,12 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      // Use adminClient filtered by user_id for peer matching
-      const userClient = adminClient();
-      const { data: peerMatches } = await userClient
+      const { data: peerMatches, error: peerError } = await userClient(userToken)
         .from('project_matches')
         .select('funder_ein')
         .eq('project_id', project_id)
         .eq('gives_to_peers', true);
+      if (peerError) throw peerError;
 
       if (peerMatches && peerMatches.length > 0) {
         const peerEins = new Set(peerMatches.map((m: any) => m.funder_ein));

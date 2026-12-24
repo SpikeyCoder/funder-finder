@@ -1,8 +1,8 @@
 // Phase 3B: Task Management CRUD Edge Function.
-// Auth: see _shared/auth.ts -- decodes JWT payload locally and queries via
+// Auth: see _shared/auth.ts. Reads run as the caller; writes use the
 // service-role client filtered by user_id.
 
-import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
+import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
@@ -24,7 +24,7 @@ function errorResponse(req: Request, message: string, status = 400) {
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS(req) });
   try {
-    const { userId } = await authFromRequest(req);
+    const { userId, token } = await authFromRequest(req);
     const supabase = adminClient();
     const url = new URL(req.url);
 
@@ -32,7 +32,7 @@ Deno.serve(async (req: Request) => {
       const grantId = url.searchParams.get('grant_id');
       const myTasks = url.searchParams.get('my_tasks') === 'true';
       if (myTasks) {
-        const { data: tasks, error } = await supabase
+        const { data: tasks, error } = await userClient(token)
           .from('tasks')
           .select('*, tracked_grants(funder_name, grant_title, deadline), projects(name)')
           .or(`user_id.eq.${userId},assignee_user_id.eq.${userId}`)
@@ -52,7 +52,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse(req, grouped);
       }
       if (grantId) {
-        const { data: tasks, error } = await supabase
+        const { data: tasks, error } = await userClient(token)
           .from('tasks')
           .select('*')
           .eq('tracked_grant_id', grantId)
@@ -66,7 +66,7 @@ Deno.serve(async (req: Request) => {
 
     if (req.method === 'POST') {
       const body = await req.json();
-      const { tracked_grant_id, project_id, title, description, assignee_email, due_date } = body;
+      const { tracked_grant_id, title, description, assignee_email, due_date } = body;
       if (!tracked_grant_id || !title) return errorResponse(req, 'tracked_grant_id and title are required');
       const { data: grant } = await supabase
         .from('tracked_grants')
@@ -83,10 +83,9 @@ Deno.serve(async (req: Request) => {
           .single();
         if (assigneeUser) assigneeUserId = (assigneeUser as any).user_id;
       }
-      const resolvedProjectId = project_id || (grant as any).project_id;
       const { data: task, error } = await supabase.from('tasks').insert({
         tracked_grant_id,
-        project_id: resolvedProjectId,
+        project_id: (grant as any).project_id,
         user_id: userId,
         title,
         description: description || null,
