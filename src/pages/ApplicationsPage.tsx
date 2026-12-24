@@ -40,7 +40,7 @@ interface BookmarkedPassage {
 
 export default function ApplicationsPage() {
   useEffect(() => {
-    document.title = 'Grant Applications | FunderMatch';
+    document.title = 'Past Applications | FunderMatch';
     const desc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     if (desc) desc.content = 'Track every grant application in one place — deadlines, stages, and outcomes.';
   }, []);
@@ -205,20 +205,20 @@ export default function ApplicationsPage() {
     <div className="min-h-screen bg-[#0d1117] text-white">
       <NavBar />
       <main id="main-content" className="max-w-6xl mx-auto px-4 py-8">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
-            <h1 className="text-2xl font-bold">Application Knowledge Base</h1>
-            <p className="text-gray-400 text-sm mt-1">Store past applications and mark their outcome — the AI grant writer learns from the ones you won.</p>
+            <h1 className="text-2xl font-bold">Past Applications</h1>
+            <p className="text-gray-400 text-sm mt-1">The AI grant writer learns from the ones you won.</p>
           </div>
           <button onClick={() => setShowForm(!showForm)}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm transition-colors">
-            <Plus size={16} /> Add Content
+            <Plus size={16} /> Add application
           </button>
         </div>
 
         {showForm && (
           <div className="mb-6 p-4 bg-[#161b22] border border-[#30363d] rounded-lg">
-            <h3 className="text-sm font-semibold mb-3">Add Application Content</h3>
+            <h2 className="text-sm font-semibold mb-3">Add application</h2>
             <input type="text" value={newTitle} onChange={e => setNewTitle(e.target.value)}
               aria-label="Entry title"
               placeholder="Title (e.g., 'Ford Foundation 2027 LOI')"
@@ -244,34 +244,33 @@ export default function ApplicationsPage() {
               {!isLoading && entries.length === 0 && (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6 text-center">
                   <BookOpen size={24} className="mx-auto text-gray-400 mb-2" />
-                  <p className="text-sm text-gray-400">No entries yet. Add past applications to build your knowledge base.</p>
+                  <p className="text-sm text-gray-400">No applications yet.</p>
                 </div>
               )}
               {entries.map(entry => (
-                <button key={entry.id} onClick={() => setSelectedEntry(entry)}
-                  className={`w-full text-left p-3 rounded-lg border transition-colors ${
+                <div key={entry.id}
+                  className={`flex items-start rounded-lg border transition-colors ${
                     selectedEntry?.id === entry.id ? 'bg-blue-900/20 border-blue-500' : 'bg-[#161b22] border-[#30363d] hover:border-[#484f58]'
                   }`}>
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-start gap-2">
+                    <button onClick={() => setSelectedEntry(entry)} aria-pressed={selectedEntry?.id === entry.id}
+                      className="flex-1 min-w-0 flex items-start gap-2 p-3 text-left">
                       <FileText size={14} className="mt-0.5 text-gray-400 shrink-0" />
-                      <div>
-                        <p className="text-sm font-medium text-white">{entry.title}</p>
-                        <p className="text-xs text-gray-400 mt-0.5">
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-white wrap-break-word">{entry.title}</span>
+                        <span className="block text-xs text-gray-400 mt-0.5">
                           {entry.source_type} · {new Date(entry.created_at).toLocaleDateString()}
-                        </p>
+                        </span>
                         {entry.outcome && entry.outcome !== 'unknown' && (
-                          <span className={`inline-block mt-1 px-1.5 py-0.5 rounded-sm text-[10px] border ${OUTCOME_OPTIONS.find(o => o.value === entry.outcome)?.badge || ''}`}>
+                          <span className={`inline-block mt-1 px-1.5 py-0.5 rounded-sm text-xs border ${OUTCOME_OPTIONS.find(o => o.value === entry.outcome)?.badge || ''}`}>
                             {OUTCOME_OPTIONS.find(o => o.value === entry.outcome)?.label}
                           </span>
                         )}
-                      </div>
-                    </div>
-                    <button onClick={e => { e.stopPropagation(); handleDelete(entry.id); }}
+                      </span>
+                    </button>
+                    <button onClick={() => handleDelete(entry.id)}
                       aria-label={`Delete prior application "${entry.title}"`}
-                      className="text-gray-600 hover:text-red-400 shrink-0"><Trash2 size={14} aria-hidden="true" /></button>
-                  </div>
-                </button>
+                      className="p-3 text-gray-400 hover:text-red-400 shrink-0"><Trash2 size={14} aria-hidden="true" /></button>
+                </div>
               ))}
             </div>
           </div>
@@ -281,14 +280,14 @@ export default function ApplicationsPage() {
             {selectedEntry ? (
               <div className="space-y-4">
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5">
-                  <div className="flex items-start justify-between mb-4">
-                    <div>
-                      <h3 className="text-lg font-semibold mb-1">{selectedEntry.title}</h3>
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div className="min-w-0">
+                      <h2 className="text-lg font-semibold mb-1">{selectedEntry.title}</h2>
                       <p className="text-xs text-gray-400">{selectedEntry.source_type} · Added {new Date(selectedEntry.created_at).toLocaleDateString()}</p>
                     </div>
                     <button
                       onClick={() => setShowBookmarkForm(!showBookmarkForm)}
-                      className="px-3 py-2 bg-yellow-600/20 hover:bg-yellow-600/30 border border-yellow-500/30 rounded-sm text-sm text-yellow-400 transition-colors">
+                      className="shrink-0 whitespace-nowrap px-3 py-2 bg-yellow-600/20 hover:bg-yellow-600/30 border border-yellow-500/30 rounded-sm text-sm text-yellow-400 transition-colors">
                       <Star size={14} className="inline mr-1" />
                       Bookmark
                     </button>
@@ -317,8 +316,8 @@ export default function ApplicationsPage() {
                       Use to train my AI drafts
                     </label>
                     {selectedEntry.outcome === 'awarded' && selectedEntry.use_for_learning !== false && (
-                      <p className="w-full text-xs text-green-400/80 mt-1">
-                        ✓ The AI grant writer prioritises this awarded application when learning your style.
+                      <p className="w-full text-xs text-green-400 mt-1">
+                        ✓ Your AI drafts learn from this one first.
                       </p>
                     )}
                   </div>
@@ -348,13 +347,13 @@ export default function ApplicationsPage() {
                     </div>
                   )}
 
-                  <div className="prose prose-invert text-sm whitespace-pre-wrap text-gray-300 leading-relaxed max-h-[400px] overflow-y-auto border-t border-[#30363d] pt-4">
+                  <div tabIndex={0} role="region" aria-label="Application text" className="prose prose-invert text-sm whitespace-pre-wrap text-gray-300 leading-relaxed max-h-[400px] overflow-y-auto focus-visible:outline-2 border-t border-[#30363d] pt-4">
                     {selectedEntry.content}
                   </div>
 
                   {selectedEntry.sections && selectedEntry.sections.length > 0 && (
                     <div className="mt-4 border-t border-[#30363d] pt-4">
-                      <h4 className="text-sm font-semibold mb-2">Sections</h4>
+                      <h3 className="text-sm font-semibold mb-2">Sections</h3>
                       {selectedEntry.sections.map((s: any, i: number) => (
                         <div key={i} className="mb-2 text-xs text-gray-400">{s.title || `Section ${i + 1}`}</div>
                       ))}
@@ -364,22 +363,24 @@ export default function ApplicationsPage() {
 
                 {bookmarks.length > 0 && (
                   <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5">
-                    <h4 className="text-sm font-semibold mb-3">Bookmarked Passages ({bookmarks.length})</h4>
+                    <h2 className="text-sm font-semibold mb-3">Bookmarked Passages ({bookmarks.length})</h2>
                     <div className="space-y-3">
                       {bookmarks.map(bookmark => (
                         <div key={bookmark.id} className="bg-[#0d1117] border border-[#30363d] rounded-lg p-3">
                           <p className="text-sm text-gray-300 mb-2 line-clamp-2">{bookmark.passage_text}</p>
                           <div className="flex items-center justify-between">
                             <span className="text-xs text-gray-400">{new Date(bookmark.created_at).toLocaleDateString()}</span>
-                            <div className="flex gap-0.5">
+                            <div className="flex">
                               {[1, 2, 3, 4, 5].map(star => (
                                 <button
                                   key={star}
                                   onClick={() => handleRatingChange(bookmark.id, star)}
-                                  className={`p-0.5 transition-colors ${
+                                  aria-label={`Rate ${star} of 5`}
+                                  aria-pressed={star === bookmark.rating}
+                                  className={`p-1.5 transition-colors ${
                                     star <= bookmark.rating ? 'text-yellow-400' : 'text-gray-600 hover:text-gray-400'
                                   }`}>
-                                  <Star size={12} fill={star <= bookmark.rating ? 'currentColor' : 'none'} />
+                                  <Star size={14} fill={star <= bookmark.rating ? 'currentColor' : 'none'} />
                                 </button>
                               ))}
                             </div>
@@ -391,10 +392,9 @@ export default function ApplicationsPage() {
                 )}
               </div>
             ) : (
-              <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-12 text-center text-gray-400">
+              <div className="hidden md:block bg-[#161b22] border border-[#30363d] rounded-lg p-12 text-center text-gray-400">
                 <FileText size={32} className="mx-auto mb-3" />
-                <p className="text-sm">Select an entry to preview its content</p>
-                <p className="text-xs mt-1">Your knowledge base powers AI-assisted grant draft generation</p>
+                <p className="text-sm">Nothing selected</p>
               </div>
             )}
           </div>

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
-import { Download, Filter, TrendingUp, DollarSign, Target, Award, Clock, BarChart3, PieChart } from 'lucide-react';
+import { Download, FileText, TrendingUp, DollarSign, Target, Award, Clock, BarChart3, PieChart } from 'lucide-react';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
 const REPORTS_URL = `${SUPABASE_URL}/functions/v1/reports-portfolio`;
@@ -38,9 +38,6 @@ export default function ReportsPage() {
   const [compliance, setCompliance] = useState<ComplianceSummary | null>(null);
   const [byFunderType, setByFunderType] = useState<FunderTypeItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [filterPeriod, setFilterPeriod] = useState('all');
-  const [filterProject, setFilterProject] = useState('all');
-  const [filterStatus, setFilterStatus] = useState('all');
 
   useEffect(() => {
     if (!loading && user) loadReport();
@@ -105,33 +102,15 @@ export default function ReportsPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
           <div>
             <h1 className="text-2xl font-bold">Reports</h1>
-            <p className="text-gray-400 text-sm mt-1">Portfolio performance and analytics</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <select value={filterPeriod} onChange={e => setFilterPeriod(e.target.value)} aria-label="Filter by time period"
-              className="bg-[#161b22] border border-[#30363d] rounded-lg px-3 py-2 text-sm text-white">
-              <option value="all">All Time</option>
-              <option value="year">This Year</option>
-              <option value="quarter">This Quarter</option>
-              <option value="month">This Month</option>
-            </select>
-            <select value={filterProject} onChange={e => setFilterProject(e.target.value)} aria-label="Filter by project"
-              className="bg-[#161b22] border border-[#30363d] rounded-lg px-3 py-2 text-sm text-white">
-              <option value="all">All Projects</option>
-              {byProject.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
-            </select>
-            <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} aria-label="Filter by status"
-              className="bg-[#161b22] border border-[#30363d] rounded-lg px-3 py-2 text-sm text-white">
-              <option value="all">All Statuses</option>
-              {pipeline.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
-            </select>
             <button onClick={handleExportCSV}
               className="flex items-center gap-2 px-4 py-2 bg-[#161b22] border border-[#30363d] hover:border-blue-500 rounded-lg text-sm transition-colors">
               <Download size={16} /> Export CSV
             </button>
             <button onClick={handleExportPDF}
               className="flex items-center gap-2 px-4 py-2 bg-[#161b22] border border-[#30363d] hover:border-blue-500 rounded-lg text-sm transition-colors">
-              <Filter size={16} /> Export PDF
+              <FileText size={16} /> Export PDF
             </button>
           </div>
         </div>
@@ -161,7 +140,7 @@ export default function ReportsPage() {
             <div className="grid md:grid-cols-2 gap-6 mb-8">
               {/* Pipeline Breakdown */}
               <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5">
-                <h3 className="text-sm font-semibold mb-4 flex items-center gap-2"><PieChart size={16} /> Pipeline Breakdown</h3>
+                <h2 className="text-sm font-semibold mb-4 flex items-center gap-2"><PieChart size={16} /> Pipeline Breakdown</h2>
                 <div className="space-y-3">
                   {pipeline.map(item => (
                     <div key={item.name}>
@@ -183,17 +162,17 @@ export default function ReportsPage() {
 
               {/* Funding by Project */}
               <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5">
-                <h3 className="text-sm font-semibold mb-4 flex items-center gap-2"><BarChart3 size={16} /> Funding by Project</h3>
+                <h2 className="text-sm font-semibold mb-4 flex items-center gap-2"><BarChart3 size={16} /> Funding by Project</h2>
                 <div className="space-y-3">
                   {byProject.map(proj => (
                     <div key={proj.name}>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-gray-300">{proj.name}</span>
-                        <span className="text-gray-400">{fmt(proj.awarded)} awarded</span>
+                        <span className="text-gray-300 min-w-0 truncate mr-3">{proj.name}</span>
+                        <span className="text-gray-400">{fmt(proj.awarded)} awarded · {fmt(proj.pending)} pending</span>
                       </div>
                       <div className="h-2 bg-[#0d1117] rounded-full overflow-hidden flex">
                         <div className="h-full bg-green-500 transition-all" style={{ width: `${(proj.awarded / maxProjectAmt) * 100}%` }} />
-                        <div className="h-full bg-yellow-500/50 transition-all" style={{ width: `${(proj.pending / maxProjectAmt) * 100}%` }} />
+                        <div className="h-full bg-yellow-500 transition-all" style={{ width: `${(proj.pending / maxProjectAmt) * 100}%` }} />
                       </div>
                     </div>
                   ))}
@@ -204,7 +183,7 @@ export default function ReportsPage() {
 
             {/* Timeline */}
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5 mb-8">
-              <h3 className="text-sm font-semibold mb-4 flex items-center gap-2"><TrendingUp size={16} /> Quarterly Timeline</h3>
+              <h2 className="text-sm font-semibold mb-4 flex items-center gap-2"><TrendingUp size={16} /> Quarterly Timeline</h2>
               {timeline.length > 0 ? (
                 <div className="flex items-end gap-2 h-32">
                   {timeline.map(q => {
@@ -212,10 +191,11 @@ export default function ReportsPage() {
                     return (
                       <div key={q.quarter} className="flex-1 flex flex-col items-center gap-1">
                         <div className="flex gap-0.5 items-end w-full justify-center" style={{ height: '80px' }}>
-                          <div className="w-3 bg-blue-500 rounded-t" style={{ height: `${(q.submitted / max) * 80}px` }} />
-                          <div className="w-3 bg-green-500 rounded-t" style={{ height: `${(q.awarded / max) * 80}px` }} />
+                          <div className="w-3 bg-blue-500 rounded-t" title={`${q.submitted} submitted`} style={{ height: `${(q.submitted / max) * 80}px` }} />
+                          <div className="w-3 bg-green-500 rounded-t" title={`${q.awarded} awarded`} style={{ height: `${(q.awarded / max) * 80}px` }} />
                         </div>
-                        <p className="text-[10px] text-gray-400">{q.quarter}</p>
+                        <p className="text-xs text-gray-400">{q.quarter}</p>
+                        <span className="sr-only">{q.submitted} submitted, {q.awarded} awarded</span>
                       </div>
                     );
                   })}
@@ -231,7 +211,7 @@ export default function ReportsPage() {
 
             {/* Funding by Funder Type */}
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5 mb-8">
-              <h3 className="text-sm font-semibold mb-4 flex items-center gap-2"><PieChart size={16} /> Funding by Funder Type</h3>
+              <h2 className="text-sm font-semibold mb-4 flex items-center gap-2"><PieChart size={16} /> Funding by Funder Type</h2>
               <div className="space-y-3">
                 {byFunderType.length > 0 ? byFunderType.map(item => (
                   <div key={item.type}>
@@ -252,7 +232,7 @@ export default function ReportsPage() {
             {/* Compliance Summary */}
             {compliance && (
               <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-5">
-                <h3 className="text-sm font-semibold mb-4">Compliance Summary</h3>
+                <h2 className="text-sm font-semibold mb-4">Compliance Summary</h2>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="text-center"><p className="text-lg font-bold">{compliance.total}</p><p className="text-xs text-gray-400">Total</p></div>
                   <div className="text-center"><p className="text-lg font-bold text-green-400">{compliance.compliant}</p><p className="text-xs text-gray-400">Compliant</p></div>

@@ -4,10 +4,10 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import AnalyticsTracker from './components/AnalyticsTracker';
 import CanonicalTag from './components/CanonicalTag';
 import AuthGuard from './components/AuthGuard';
+import './components/ThemeToggle'; // applies the saved theme before the first page loads
 import FeatureTooltips from './components/FeatureTooltip';
 import ProductTour from './components/ProductTour';
 import BugReportButton from './components/BugReportButton';
-import ThemeToggle from './components/ThemeToggle';
 import ErrorBoundary from './components/ErrorBoundary';
 import { safeSession } from './lib/safeStorage';
 
@@ -157,13 +157,12 @@ function App() {
       <AnalyticsTracker />
       <CanonicalTag />
       <AuthProvider>
-        <main id="main-content">
+        {/* Each page renders its own <main id="main-content">, after the nav, so
+            the skip link lands past the navigation. */}
         <AnimatedRoutes />
-        </main>
         <BugReportButton />
         <FeatureTooltips />
         <ProductTour />
-        <ThemeToggle />
       </AuthProvider>
     </BrowserRouter>
   );

@@ -208,7 +208,7 @@ export default function SignupPage() {
     return (
       <>
         <NavBar />
-        <div className="min-h-screen bg-[#0d1117] flex items-center justify-center px-4 py-12">
+        <main id="main-content" className="min-h-screen bg-[#0d1117] flex items-center justify-center px-4 py-12">
           <div className="w-full max-w-md">
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
               <CheckCircle className="w-12 h-12 text-green-500 mx-auto mb-4" />
@@ -225,7 +225,7 @@ export default function SignupPage() {
               </Link>
             </div>
           </div>
-        </div>
+        </main>
       </>
     );
   }
@@ -233,7 +233,7 @@ export default function SignupPage() {
   return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] flex items-center justify-center px-4 py-12">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-2xl">
         <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8">
           {/* Header */}
@@ -579,7 +579,7 @@ export default function SignupPage() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
     </>
   );
 }

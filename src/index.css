@@ -39,9 +39,12 @@
     opacity: 0;
     transform: translateY(8px);
   }
+/* Filled `backwards` only. An animation that keeps filling a transform makes
+     the page wrapper the containing block for every `position: fixed` child, so
+     drawers and dialogs opened from inside a page scroll away with it. */
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -98,13 +101,23 @@ html, body {
   color: #9ca3af;
 }
 
+/* gray-600 (#4b5563) is 2.5:1 on the dark page; 6.1:1 as #8b949e. */
+.text-gray-600 {
+  color: #8b949e;
+}
+
+.placeholder-gray-500::placeholder,
+.placeholder-gray-600::placeholder {
+  color: #8b949e;
+}
+
 /* Light mode theme overrides */
 html.light-mode body {
   background-color: #ffffff;
   color: #1f2328;
 }
 
-html.light-mode nav,
+html.light-mode nav[aria-label="Main navigation"],
 html.light-mode footer {
   background-color: #f6f8fa !important;
   border-color: #d1d9e0 !important;
@@ -156,10 +169,6 @@ html.light-mode .text-gray-500 {
 
 html.light-mode .text-gray-600 {
   color: #57606a;
-}
-
-html.light-mode .placeholder-gray-600::placeholder {
-  color: #6e7681;
 }
 
 /* WCAG contrast fixes for light mode.
@@ -268,6 +277,7 @@ html.light-mode .demo-dark-card .text-red-400   { color: #f87171; }
    white text inside .demo-dark-card so the mockup stays readable in
    light mode. Targets the H2 contrast fail (1.20:1 -> 21:1 on dark
    gradient). */
+html.light-mode .demo-dark-card,
 html.light-mode .demo-dark-card .text-white {
   color: #ffffff;
 }
@@ -411,12 +421,12 @@ html.light-mode select.bg-\[\#0d1117\] {
 }
 
 /* Placeholder text in inputs */
-html.light-mode .placeholder-gray-500::placeholder {
-  color: #9ca3af !important;
+html.light-mode ::placeholder {
+  color: #646c75 !important; /* 5.4:1 on white */
 }
 
 .page-fade-in {
-  animation: pageFadeIn 0.25s ease-out forwards;
+  animation: pageFadeIn 0.25s ease-out backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -743,5 +753,91 @@ a:focus-visible,
   outline-offset: 2px;
   border-radius: 4px;
 }
+
+/* ==============================================================
+   Light mode: fills and tints (design review, 2026-12)
+   ==============================================================
+   The remaps above change text and neutral surfaces but left two gaps:
+   the late `!important` text-white rule turned labels dark on solid colored
+   buttons (2.6–4.4:1), and the translucent 900-level tints stayed dark-theme
+   colors under light-theme text. Keep this block last; the doubled `:root`
+   lets it outrank the hover and descendant rules above.
+   Class names are matched exactly: a substring match would also catch
+   `hover:` variants. */
+
+/* Solid fills keep white labels. */
+html.light-mode:root :is(.bg-blue-600, .bg-blue-700, .bg-red-500, .bg-red-600, .bg-green-600, .bg-emerald-600, .bg-purple-600, .bg-yellow-600, .bg-\[\#1f6feb\], .bg-\[\#0a66c2\], .bg-\[\#238636\]),
+html.light-mode:root :is(.bg-blue-600, .bg-blue-700, .bg-red-500, .bg-red-600, .bg-green-600, .bg-emerald-600, .bg-purple-600, .bg-yellow-600, .bg-\[\#1f6feb\], .bg-\[\#0a66c2\], .bg-\[\#238636\]) .text-white,
+html.light-mode:root .disabled\:bg-blue-600\/50:disabled {
+  color: #ffffff !important;
+}
+/* White on these two is under 4.5:1 at the default shade. */
+html.light-mode:root .bg-green-600 { background-color: #15803d !important; }
+html.light-mode:root .bg-yellow-600 { background-color: #a16207 !important; }
+
+/* Tints: a pale fill with dark text of the same hue. */
+html.light-mode:root :is(.bg-blue-500\/10, .bg-blue-600\/20, .bg-blue-900\/10, .bg-blue-900\/20, .bg-blue-900\/30, .bg-blue-900\/40) { background-color: #dbeafe !important; }
+html.light-mode:root :is(.bg-blue-500\/10, .bg-blue-600\/20, .bg-blue-900\/10, .bg-blue-900\/20, .bg-blue-900\/30, .bg-blue-900\/40):is(.text-blue-100, .text-blue-200, .text-blue-300, .text-blue-400, .text-blue-500),
+html.light-mode:root :is(.bg-blue-500\/10, .bg-blue-600\/20, .bg-blue-900\/10, .bg-blue-900\/20, .bg-blue-900\/30, .bg-blue-900\/40) :is(.text-blue-100, .text-blue-200, .text-blue-300, .text-blue-400, .text-blue-500) { color: #1e40af !important; }
+html.light-mode:root :is(.bg-green-600\/20, .bg-green-900\/20, .bg-green-900\/30, .bg-green-900\/40, .bg-emerald-900\/30) { background-color: #dcfce7 !important; }
+html.light-mode:root :is(.bg-green-600\/20, .bg-green-900\/20, .bg-green-900\/30, .bg-green-900\/40, .bg-emerald-900\/30):is(.text-green-100, .text-green-200, .text-green-300, .text-green-400, .text-green-500, .text-emerald-100, .text-emerald-200, .text-emerald-300, .text-emerald-400, .text-emerald-500),
+html.light-mode:root :is(.bg-green-600\/20, .bg-green-900\/20, .bg-green-900\/30, .bg-green-900\/40, .bg-emerald-900\/30) :is(.text-green-100, .text-green-200, .text-green-300, .text-green-400, .text-green-500, .text-emerald-100, .text-emerald-200, .text-emerald-300, .text-emerald-400, .text-emerald-500) { color: #166534 !important; }
+html.light-mode:root :is(.bg-amber-900\/20, .bg-amber-900\/30, .bg-amber-900\/40, .bg-yellow-600\/20, .bg-yellow-900\/30, .bg-yellow-950\/30) { background-color: #fef3c7 !important; }
+html.light-mode:root :is(.bg-amber-900\/20, .bg-amber-900\/30, .bg-amber-900\/40, .bg-yellow-600\/20, .bg-yellow-900\/30, .bg-yellow-950\/30):is(.text-amber-100, .text-amber-200, .text-amber-300, .text-amber-400, .text-amber-500, .text-yellow-100, .text-yellow-200, .text-yellow-300, .text-yellow-400, .text-yellow-500),
+html.light-mode:root :is(.bg-amber-900\/20, .bg-amber-900\/30, .bg-amber-900\/40, .bg-yellow-600\/20, .bg-yellow-900\/30, .bg-yellow-950\/30) :is(.text-amber-100, .text-amber-200, .text-amber-300, .text-amber-400, .text-amber-500, .text-yellow-100, .text-yellow-200, .text-yellow-300, .text-yellow-400, .text-yellow-500) { color: #92400e !important; }
+html.light-mode:root :is(.bg-red-600\/20, .bg-red-900\/10, .bg-red-900\/20, .bg-red-900\/30, .bg-red-950\/40) { background-color: #fee2e2 !important; }
+html.light-mode:root :is(.bg-red-600\/20, .bg-red-900\/10, .bg-red-900\/20, .bg-red-900\/30, .bg-red-950\/40):is(.text-red-100, .text-red-200, .text-red-300, .text-red-400, .text-red-500),
+html.light-mode:root :is(.bg-red-600\/20, .bg-red-900\/10, .bg-red-900\/20, .bg-red-900\/30, .bg-red-950\/40) :is(.text-red-100, .text-red-200, .text-red-300, .text-red-400, .text-red-500) { color: #991b1b !important; }
+html.light-mode:root :is(.bg-purple-500\/10, .bg-purple-500\/20, .bg-purple-900\/30) { background-color: #f3e8ff !important; }
+html.light-mode:root :is(.bg-purple-500\/10, .bg-purple-500\/20, .bg-purple-900\/30):is(.text-purple-100, .text-purple-200, .text-purple-300, .text-purple-400, .text-purple-500),
+html.light-mode:root :is(.bg-purple-500\/10, .bg-purple-500\/20, .bg-purple-900\/30) :is(.text-purple-100, .text-purple-200, .text-purple-300, .text-purple-400, .text-purple-500) { color: #6b21a8 !important; }
+html.light-mode:root .bg-blue-600\/40 { background-color: #bfdbfe !important; }
+html.light-mode:root .hover\:bg-blue-900\/60:hover { background-color: #bfdbfe !important; }
+html.light-mode:root :is(.bg-gray-800, .bg-gray-800\/40, .bg-gray-700, .bg-gray-600\/20) {
+  background-color: #e5e7eb !important;
+  color: #374151 !important;
+}
+
+/* Text shades the earlier remaps missed. */
+html.light-mode .text-red-200 { color: #991b1b !important; }
+html.light-mode :is(.text-yellow-200, .text-amber-500) { color: #92400e !important; }
+html.light-mode .text-cyan-300 { color: #0e7490 !important; }
+html.light-mode .text-emerald-400 { color: #047857 !important; }
+html.light-mode .text-blue-500 { color: #1d4ed8 !important; }
+
+/* Surfaces and dividers the earlier remaps missed. */
+html.light-mode .bg-\[\#161b27\] { background-color: #ffffff !important; border-color: #8c959f !important; }
+html.light-mode :is(.bg-\[\#1f2937\], .bg-\[\#0d1117\]\/50) { background-color: #f6f8fa !important; }
+html.light-mode .bg-\[\#0f1d2e\] { background-color: #eff6ff !important; }
+html.light-mode .bg-\[\#0f1d2e\] :is(.text-gray-300, .text-gray-400) { color: #424a53 !important; }
+html.light-mode .bg-\[\#0f1d2e\] .bg-\[\#161b22\] { background-color: #ffffff !important; }
+html.light-mode .divide-\[\#30363d\] > * { border-color: #d1d9e0 !important; }
+html.light-mode :is(.border-\[\#21262d\], .border-\[\#1f3a5f\], .border-\[\#484f58\]) { border-color: #d1d9e0 !important; }
+/* Translucent white hovers are invisible on a light page. */
+html.light-mode :is(.bg-white\/8, .hover\:bg-white\/2:hover, .hover\:bg-white\/4:hover, .hover\:bg-white\/6:hover, .hover\:bg-white\/10:hover) {
+  background-color: #eaeef2 !important;
+}
+
+/* The primary call to action is white on the dark theme. White on a light page
+   reads as secondary, so invert it. */
+html.light-mode:root .cta-primary {
+  background-color: #1f2328 !important;
+  border-color: #1f2328 !important;
+  color: #ffffff !important;
+}
+html.light-mode:root .cta-primary:hover { background-color: #32383f !important; }
+
+/* The landing-page demo is a picture of the dark app: keep its surfaces. */
+html.light-mode:root .demo-dark-card .bg-\[\#0d1117\] { background-color: #0d1117 !important; }
+html.light-mode:root .demo-dark-card .bg-\[\#161b22\] { background-color: #161b22 !important; }
+html.light-mode:root .demo-dark-card .bg-\[\#21262d\] { background-color: #21262d !important; }
+html.light-mode:root .demo-dark-card .bg-\[\#30363d\] { background-color: #30363d !important; }
+html.light-mode:root .demo-dark-card .bg-\[\#111723\] { background-color: #111723 !important; }
+html.light-mode:root .demo-dark-card .bg-\[\#0d1421\] { background-color: #0d1421 !important; }
+html.light-mode:root .demo-dark-card .border-\[\#30363d\] { border-color: #30363d !important; }
+html.light-mode:root .demo-dark-card .border-\[\#1b2130\] { border-color: #1b2130 !important; }
+
+/* The unread count sits on red, so its button's hover colour must not reach it. */
+html.light-mode:root button:hover > .bg-red-600.text-white { color: #ffffff !important; }
 
 } /* @layer utilities */

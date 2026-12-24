@@ -1,10 +1,22 @@
-import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { useLocation, Link } from 'react-router-dom';
 import { useState, useRef, useEffect } from 'react';
-import { Menu, X, ChevronDown } from 'lucide-react';
+import { Bug, CircleUser, Menu, X, ChevronDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import NotificationBell from './NotificationBell';
+import ThemeToggle from './ThemeToggle';
+
+const reportBug = () => window.dispatchEvent(new Event('fm:report-bug'));
+
+// Named after the page each one opens.
+const ACCOUNT_LINKS = [
+  { to: '/reports', label: 'Reports' },
+  { to: '/applications', label: 'Past Applications' },
+  { to: '/import', label: 'Import Data' },
+  { to: '/settings/team', label: 'Team' },
+  { to: '/settings', label: 'Settings' },
+];
+
 export default function NavBar() {
-  const navigate = useNavigate();
   const location = useLocation();
   const { user, loading, signOut } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -24,11 +36,22 @@ export default function NavBar() {
   const isActive = (path: string) => location.pathname === path || location.pathname.startsWith(path + '/');
 
   const linkClass = (path: string) =>
-    `px-4 py-2 min-h-[44px] flex items-center text-sm font-medium rounded-lg transition-colors ${
+    `px-2 xl:px-3 py-2 min-h-[44px] flex items-center whitespace-nowrap text-sm font-medium rounded-lg transition-colors ${
       isActive(path)
         ? 'text-white bg-white/8'
         : 'text-gray-400 hover:text-white hover:bg-white/4'
     }`;
+
+  const mobileLink = (path: string, label: string) => {
+    // /settings/team has its own entry, so /settings must match exactly.
+    const active = path === '/settings' ? location.pathname === path : isActive(path);
+    return (
+      <Link key={path} to={path} onClick={() => setMobileOpen(false)} aria-current={active ? 'page' : undefined}
+        className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${active ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>
+        {label}
+      </Link>
+    );
+  };
 
   return (
     <>
@@ -38,72 +61,78 @@ export default function NavBar() {
       <nav aria-label="Main navigation" className="sticky top-0 z-40 w-full bg-[#0d1117] border-b border-[#1b2130]">
         <div className="max-w-6xl mx-auto flex items-center justify-between h-16 px-6">
           <Link to="/" className="text-white font-bold text-lg tracking-tight shrink-0 hover:opacity-80 transition-opacity">FunderMatch</Link>
-          <div className="hidden md:flex items-center gap-1">
-            <Link to="/mission" data-tour="find-funders" className={linkClass('/mission')}>Find Funders</Link>
+          <div className="hidden lg:flex items-center gap-1">
+            <Link to="/mission" data-tour="find-funders" className={linkClass('/mission')} aria-current={isActive('/mission') ? 'page' : undefined}>Find Funders</Link>
             {!loading && user && (
-              <Link to="/saved" className={linkClass('/saved')}>Saved Funders</Link>
+              <Link to="/saved" className={linkClass('/saved')} aria-current={isActive('/saved') ? 'page' : undefined}>Saved Funders</Link>
             )}
-            <Link to="/browse" data-tour="browse" className={linkClass('/browse')}>Browse Grants</Link>
-            <Link to="/search" className={linkClass('/search')}>Search</Link>
+            <Link to="/browse" data-tour="browse" className={linkClass('/browse')} aria-current={isActive('/browse') ? 'page' : undefined}>Browse Grants</Link>
+            <Link to="/search" className={linkClass('/search')} aria-current={isActive('/search') ? 'page' : undefined}>Search</Link>
             {!loading && (user ? (
               <>
-                <Link to="/portfolio" data-tour="dashboard" className={linkClass('/portfolio')}>Dashboard</Link>
-                <Link to="/dashboard" className={linkClass('/dashboard')}>Portfolio</Link>
-                <Link to="/tasks" data-tour="tasks" className={linkClass('/tasks')}>Tasks</Link>
+                <Link to="/dashboard" data-tour="dashboard" className={linkClass('/dashboard')} aria-current={isActive('/dashboard') ? 'page' : undefined}>Projects</Link>
+                <Link to="/portfolio" className={linkClass('/portfolio')} aria-current={isActive('/portfolio') ? 'page' : undefined}>Portfolio</Link>
+                <Link to="/tasks" data-tour="tasks" className={linkClass('/tasks')} aria-current={isActive('/tasks') ? 'page' : undefined}>Tasks</Link>
                 <NotificationBell />
-                <div ref={accountRef} className="relative ml-2">
-                  <button onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-haspopup="true" className="flex items-center gap-1.5 px-4 py-2 min-h-[44px] text-sm font-medium text-gray-400 hover:text-white hover:bg-white/4 rounded-lg transition-colors">
-                    <span className="max-w-[140px] truncate">{user.email?.split('@')[0]}</span>
+                <ThemeToggle />
+                <div ref={accountRef} className="relative" onKeyDown={e => { if (e.key === 'Escape') setAccountOpen(false); }}>
+                  <button onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} className="flex items-center gap-1.5 px-2 xl:px-3 py-2 min-h-[44px] text-sm font-medium text-gray-400 hover:text-white hover:bg-white/4 rounded-lg transition-colors">
+                    <span className="sr-only">Account</span>
+                    <CircleUser size={18} className="xl:hidden" aria-hidden="true" />
+                    <span className="hidden xl:block max-w-[140px] truncate">{user.email?.split('@')[0]}</span>
                     <ChevronDown size={14} className={`transition-transform ${accountOpen ? 'rotate-180' : ''}`} />
                   </button>
                   {accountOpen && (
-                    <div className="absolute right-0 top-full mt-1 w-56 bg-[#161b22] border border-[#30363d] rounded-lg shadow-xl py-1 z-50" role="menu">
-                      <div className="px-4 py-2.5 border-b border-[#30363d]"><p className="text-xs text-gray-500 truncate">{user.email}</p></div>
-                      <button role="menuitem" onClick={() => { navigate('/import'); setAccountOpen(false); }} className="w-full text-left px-4 py-2.5 text-sm text-gray-300 hover:text-white hover:bg-white/6 transition-colors">Import Data</button>
-                      <button role="menuitem" onClick={() => { navigate('/settings/team'); setAccountOpen(false); }} className="w-full text-left px-4 py-2.5 text-sm text-gray-300 hover:text-white hover:bg-white/6 transition-colors">Team</button>
-                      <button role="menuitem" onClick={() => { navigate('/settings'); setAccountOpen(false); }} className="w-full text-left px-4 py-2.5 text-sm text-gray-300 hover:text-white hover:bg-white/6 transition-colors">Settings</button>
-                      <button role="menuitem" onClick={() => { signOut(); setAccountOpen(false); }} className="w-full text-left px-4 py-2.5 text-sm text-gray-300 hover:text-white hover:bg-white/6 transition-colors">Sign Out</button>
+                    <div className="absolute right-0 top-full mt-1 w-56 bg-[#161b22] border border-[#30363d] rounded-lg shadow-xl py-1 z-50">
+                      <div className="px-4 py-2.5 border-b border-[#30363d]"><p className="text-xs text-gray-400 truncate">{user.email}</p></div>
+                      {ACCOUNT_LINKS.map(l => (
+                        <Link key={l.to} to={l.to} onClick={() => setAccountOpen(false)} aria-current={location.pathname === l.to ? 'page' : undefined} className="block px-4 py-2.5 text-sm text-gray-300 hover:text-white hover:bg-white/6 transition-colors">{l.label}</Link>
+                      ))}
+                      <button onClick={() => { signOut(); setAccountOpen(false); }} className="w-full text-left px-4 py-2.5 text-sm text-gray-300 hover:text-white hover:bg-white/6 border-t border-[#30363d] transition-colors">Sign Out</button>
                     </div>
                   )}
                 </div>
               </>
             ) : (
-              <Link to="/login" className="px-4 py-2 min-h-[44px] flex items-center text-sm font-medium text-gray-400 hover:text-white hover:bg-white/4 rounded-lg transition-colors">Sign In</Link>
+              <>
+                <Link to="/login" className={linkClass('/login')} aria-current={isActive('/login') ? 'page' : undefined}>Sign In</Link>
+                <ThemeToggle />
+              </>
             ))}
+            {loading && <ThemeToggle />}
+            <button onClick={reportBug} aria-label="Report a bug or request a feature" title="Report a bug or request a feature" className="flex items-center justify-center w-11 h-11 shrink-0 rounded-lg text-gray-400 hover:text-white hover:bg-white/4 transition-colors">
+              <Bug size={18} />
+            </button>
           </div>
-          <div className="md:hidden flex items-center gap-1">
+          <div className="lg:hidden flex items-center gap-1">
             {!loading && user && <NotificationBell />}
-            <button onClick={() => setMobileOpen(!mobileOpen)} className="text-gray-400 hover:text-white p-2 -mr-2 transition-colors" aria-label="Toggle menu" aria-expanded={mobileOpen}>
+            <ThemeToggle />
+            <button onClick={() => setMobileOpen(!mobileOpen)} className="flex items-center justify-center w-11 h-11 -mr-2 rounded-lg text-gray-400 hover:text-white transition-colors" aria-label={mobileOpen ? 'Close menu' : 'Open menu'} aria-expanded={mobileOpen}>
               {mobileOpen ? <X size={22} /> : <Menu size={22} />}
             </button>
           </div>
         </div>
         {mobileOpen && (
-          <div className="md:hidden border-t border-[#1b2130] bg-[#0d1117] px-6 pb-4 pt-2 space-y-1">
-            <Link to="/mission" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/mission') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Find Funders</Link>
-            {!loading && user && (
-              <Link to="/saved" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/saved') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Saved Funders</Link>
-            )}
-            <Link to="/browse" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/browse') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Browse Grants</Link>
-            <Link to="/search" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/search') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Search</Link>
+          <div className="lg:hidden border-t border-[#1b2130] bg-[#0d1117] px-6 pb-4 pt-2 space-y-1 max-h-[calc(100dvh-4rem)] overflow-y-auto">
+            {mobileLink('/mission', 'Find Funders')}
+            {!loading && user && mobileLink('/saved', 'Saved Funders')}
+            {mobileLink('/browse', 'Browse Grants')}
+            {mobileLink('/search', 'Search')}
             {!loading && (user ? (
               <>
-                <Link to="/portfolio" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/portfolio') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Dashboard</Link>
-                <Link to="/dashboard" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/dashboard') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Portfolio</Link>
-                <Link to="/tasks" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/tasks') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Tasks</Link>
+                {mobileLink('/dashboard', 'Projects')}
+                {mobileLink('/portfolio', 'Portfolio')}
+                {mobileLink('/tasks', 'Tasks')}
                 <div className="pt-2 border-t border-[#1b2130] space-y-1">
-                  <Link to="/import" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/import') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Import Data</Link>
-                  <Link to="/settings/team" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/settings/team') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Team</Link>
-                  <Link to="/settings" onClick={() => setMobileOpen(false)} className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${isActive('/settings') && !isActive('/settings/team') ? 'text-white bg-white/8' : 'text-gray-400 hover:text-white hover:bg-white/4'}`}>Settings</Link>
-                  <div className="flex items-center justify-between px-3 py-2">
-                    <span className="text-xs text-gray-500 truncate">{user.email}</span>
-                    <button onClick={() => { signOut(); setMobileOpen(false); }} className="text-sm font-medium text-gray-300 hover:text-white transition-colors">Sign Out</button>
+                  {ACCOUNT_LINKS.map(l => mobileLink(l.to, l.label))}
+                  <div className="flex items-center justify-between gap-3 px-3 py-1">
+                    <span className="text-xs text-gray-400 truncate">{user.email}</span>
+                    <button onClick={() => { signOut(); setMobileOpen(false); }} className="shrink-0 min-h-[44px] text-sm font-medium text-gray-300 hover:text-white transition-colors">Sign Out</button>
                   </div>
                 </div>
               </>
-            ) : (
-              <Link to="/login" onClick={() => setMobileOpen(false)} className="block w-full text-left px-3 py-2.5 text-sm font-medium text-gray-400 hover:text-white hover:bg-white/4 rounded-lg transition-colors">Sign In</Link>
-            ))}
+            ) : mobileLink('/login', 'Sign In'))}
+            <button onClick={() => { setMobileOpen(false); reportBug(); }} className="block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg text-gray-400 hover:text-white hover:bg-white/4 border-t border-[#1b2130] transition-colors">Report a bug</button>
           </div>
         )}
       </nav>

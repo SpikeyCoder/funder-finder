@@ -12,7 +12,7 @@ export default function PrivacyPolicy() {
     <div className="min-h-screen bg-[#0d1117] text-white">
       <NavBar />
 
-      <main id="main-content" className="px-6 pt-24 pb-20 max-w-3xl mx-auto">
+      <main id="main-content" className="px-6 pt-10 sm:pt-14 pb-20 max-w-3xl mx-auto">
         <h1 className="text-4xl font-bold tracking-tight mb-2">Privacy Policy</h1>
         <p className="text-sm text-gray-400 mb-10">Last updated: December 24, 2026</p>
 
@@ -45,7 +45,7 @@ export default function PrivacyPolicy() {
           <section>
             <h2 className="text-xl font-semibold text-white mb-3">How We Use Your Information</h2>
             <p>We use the information we collect to:</p>
-            <ul className="list-disc list-inside mt-2 space-y-1 text-gray-400">
+            <ul className="list-disc list-outside pl-5 mt-2 space-y-1 text-gray-400">
               <li>Match your nonprofit with relevant funders, foundations, and giving programs</li>
               <li>Generate AI-assisted grant application drafts personalized to your mission</li>
               <li>Save your funder pipeline and application statuses across sessions</li>
@@ -83,7 +83,7 @@ export default function PrivacyPolicy() {
           <section>
             <h2 className="text-xl font-semibold text-white mb-3">Your Rights</h2>
             <p>You have the right to:</p>
-            <ul className="list-disc list-inside mt-2 space-y-1 text-gray-400">
+            <ul className="list-disc list-outside pl-5 mt-2 space-y-1 text-gray-400">
               <li>Access the personal data we hold about you</li>
               <li>Request correction of inaccurate data</li>
               <li>Request deletion of your account and associated data</li>
@@ -103,7 +103,7 @@ export default function PrivacyPolicy() {
             <p>
               We use the following third-party services to operate FunderMatch:
             </p>
-            <ul className="list-disc list-inside mt-2 space-y-1 text-gray-400">
+            <ul className="list-disc list-outside pl-5 mt-2 space-y-1 text-gray-400">
               <li>Supabase — database, authentication, and storage</li>
               <li>Vercel — hosting and content delivery</li>
               <li>OpenAI / Anthropic — AI-powered funder matching and grant writing</li>

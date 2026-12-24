@@ -96,6 +96,9 @@ function timelineSummary(d: ProjectDraft): string | null {
   return `${range}${need}`;
 }
 
+// What countFilled can reach.
+const DRAFT_FIELDS = 7;
+
 function countFilled(d: ProjectDraft): number {
   let n = 0;
   if (d.name) n++;
@@ -112,37 +115,37 @@ function countFilled(d: ProjectDraft): number {
 
 function ProgressBar({ step }: { step: StepIndex }) {
   return (
-    <div className="flex items-center mt-4 mb-8">
+    <ol className="flex items-center mt-4 mb-6 sm:mb-8">
       {STEPS.map((label, i) => {
         const done = i < step;
         const active = i === step;
         const dotBg = done || active ? 'bg-blue-600 border-blue-600' : 'bg-[#161b22] border-[#30363d]';
         const dotText = done || active ? 'text-white' : 'text-gray-400';
         return (
-          <div key={label} className="flex items-center">
-            <div className={`w-6 h-6 rounded-full border flex items-center justify-center text-[11px] font-semibold ${dotBg} ${dotText}`}>
+          <li key={label} aria-current={active ? 'step' : undefined} className={`flex items-center ${i < STEPS.length - 1 ? 'flex-1 sm:flex-none' : ''}`}>
+            <div className={`w-6 h-6 shrink-0 rounded-full border flex items-center justify-center text-xs font-semibold ${dotBg} ${dotText}`}>
               {done ? <Check size={12} /> : i + 1}
             </div>
-            <span className={`ml-2 text-xs font-medium ${active ? 'text-white' : 'text-gray-400'}`}>{label}</span>
+            <span className={`ml-2 text-xs font-medium ${active ? '' : 'sr-only sm:not-sr-only sm:ml-2'} ${active ? 'text-white' : 'text-gray-400'}`}>{label}</span>
             {i < STEPS.length - 1 && (
-              <div className={`mx-3 h-0.5 w-16 ${done ? 'bg-blue-600' : 'bg-[#30363d]'}`} />
+              <div className={`mx-2 sm:mx-3 h-0.5 flex-1 sm:flex-none sm:w-10 lg:w-16 ${done ? 'bg-blue-600' : 'bg-[#30363d]'}`} />
             )}
-          </div>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
 
 function SideField({ label, value, filled, confidence }: { label: string; value: string | null; filled: boolean; confidence?: 'high' | 'medium' | 'low' }) {
   return (
     <div className="mb-4">
-      <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-2">{label}</p>
+      <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">{label}</p>
       <div className={`bg-[#0d1117] border rounded-lg px-3 py-2 text-sm ${filled ? 'border-blue-500 text-white' : 'border-[#30363d] text-gray-400'}`}>
         {value || '—'}
       </div>
       {filled && confidence && (
-        <p className={`text-[10px] mt-1 ${confidence === 'high' ? 'text-green-400' : confidence === 'medium' ? 'text-yellow-400' : 'text-gray-400'}`}>
+        <p className={`text-xs mt-1 ${confidence === 'high' ? 'text-green-400' : confidence === 'medium' ? 'text-yellow-400' : 'text-gray-400'}`}>
           AI confidence: {confidence}
         </p>
       )}
@@ -154,8 +157,7 @@ function SideDraftPanel({ draft, confidence, onSwitchToForm }: { draft: ProjectD
   const filled = countFilled(draft);
   return (
     <aside className="bg-[#161b22] border border-[#30363d] rounded-xl p-5 h-full flex flex-col">
-      <p className="text-sm font-semibold text-white">Project draft</p>
-      <p className="text-[11px] text-gray-400 mb-3">Fills in as you chat ↓</p>
+      <h2 className="text-sm font-semibold text-white mb-3">Project draft</h2>
       <div className="h-px bg-[#30363d] -mx-5 mb-4" />
       <div className="flex-1 overflow-y-auto">
         <SideField label="Project name" value={draft.name} filled={!!draft.name} confidence={confidence.name} />
@@ -170,9 +172,9 @@ function SideDraftPanel({ draft, confidence, onSwitchToForm }: { draft: ProjectD
         )}
       </div>
       <div className="mt-3 pt-3 border-t border-[#30363d] flex flex-col gap-1.5">
-        <p className="text-[11px] font-medium text-green-400">AI confidence: high  ·  {filled} fields filled</p>
-        <button onClick={onSwitchToForm} className="text-[11px] font-medium text-blue-400 hover:text-blue-300 text-left">
-          Prefer the structured form? Switch anytime →
+        <p className="text-xs font-medium text-gray-300">{filled} of {DRAFT_FIELDS} fields filled</p>
+        <button onClick={onSwitchToForm} className="min-h-6 text-xs font-medium text-blue-400 hover:text-blue-300 text-left">
+          Switch to the form →
         </button>
       </div>
     </aside>
@@ -392,7 +394,7 @@ export default function ConversationalProjectSetup() {
     return (
       <>
         <NavBar />
-        <main className="min-h-screen bg-[#0d1117] pt-20 flex items-center justify-center">
+        <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 flex items-center justify-center">
           <Loader className="animate-spin text-gray-400" size={24} />
         </main>
       </>
@@ -402,11 +404,11 @@ export default function ConversationalProjectSetup() {
   return (
     <>
       <NavBar />
-      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 sm:px-6 lg:px-8 pb-12 text-white">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 sm:px-6 lg:px-8 pb-12 text-white">
         <div className="max-w-7xl mx-auto">
           {/* Header */}
-          <p className="text-[11px] font-semibold tracking-wider text-blue-500 mb-2">{headerEyebrow.toUpperCase()}</p>
-          <h1 className="text-3xl font-semibold">{headerTitle}</h1>
+          <p className="text-xs font-semibold tracking-wider text-blue-400 mb-2">{headerEyebrow.toUpperCase()}</p>
+          <h1 className="text-2xl sm:text-3xl font-semibold">{headerTitle}</h1>
           {view !== 'success' && <ProgressBar step={view === 'review' ? 4 : step} />}
 
           {error && (
@@ -419,7 +421,7 @@ export default function ConversationalProjectSetup() {
           {view === 'chat' && (
             <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-4">
               {/* Chat column */}
-              <section className="bg-[#161b22] border border-[#30363d] rounded-xl p-6 flex flex-col" style={{ minHeight: 560 }}>
+              <section className="bg-[#161b22] border border-[#30363d] rounded-xl p-4 sm:p-6 flex flex-col min-h-[420px] lg:min-h-[560px]">
                 <div ref={scrollRef} className="flex-1 overflow-y-auto pr-2">
                   {messages.map((m, i) => <ChatBubble key={i} msg={m} />)}
                   {waitingForReply && (
@@ -435,10 +437,10 @@ export default function ConversationalProjectSetup() {
                     </div>
                   )}
                   {!waitingForReply && chips.length > 0 && (
-                    <div className="flex flex-wrap gap-2 ml-10 mb-2">
+                    <div className="flex flex-wrap gap-2 sm:ml-10 mb-2">
                       {chips.map(c => (
                         <button key={c} onClick={() => onChipClick(c)}
-                          className="text-xs font-medium bg-[#0d1117] border border-[#484f58] hover:border-blue-500 text-white px-3 py-1.5 rounded-full transition-colors">
+                          className="text-xs font-medium bg-[#0d1117] border border-[#484f58] hover:border-blue-500 text-white text-left px-3 py-1.5 rounded-full transition-colors">
                           {c}
                         </button>
                       ))}
@@ -481,8 +483,8 @@ function ReviewRow({ label, value, onEdit }: { label: string; value: string; onE
   return (
     <div className="mb-5">
       <div className="flex items-baseline justify-between">
-        <p className="text-[11px] font-semibold tracking-wider text-gray-400 uppercase">{label}</p>
-        <button onClick={onEdit} className="text-[12px] font-medium text-blue-400 hover:text-blue-300 inline-flex items-center gap-1">
+        <p className="text-xs font-semibold tracking-wider text-gray-400 uppercase">{label}</p>
+        <button onClick={onEdit} aria-label={`Edit ${label.toLowerCase()}`} className="min-h-6 text-xs font-medium text-blue-400 hover:text-blue-300 inline-flex items-center gap-1">
           <Edit3 size={11} /> Edit
         </button>
       </div>
@@ -501,10 +503,10 @@ function ReviewView({ draft, confidence, onEdit, onBack, onCreate, creating }: {
 }) {
   const notes: { lbl: string; val: string; conf: 'high' | 'medium' | 'low' }[] = [];
   if (draft.ntee_codes.length > 0) notes.push({ lbl: 'NTEE auto-classified', val: draft.ntee_codes.join(' + '), conf: confidence.ntee_codes || 'medium' });
-  if (draft.mission) notes.push({ lbl: 'Mission summary', val: 'Paraphrased from your own words', conf: confidence.mission || 'high' });
-  if (draft.funding_target != null) notes.push({ lbl: 'Funding target', val: 'Suggested from peer median', conf: confidence.funding_target || 'medium' });
-  if (draft.geographic_scope) notes.push({ lbl: 'Geographic scope', val: 'Inferred from chat', conf: confidence.geographic_scope || 'high' });
-  if (draft.timeline_start || draft.timeline_end) notes.push({ lbl: 'Timeline', val: 'Parsed from chat', conf: confidence.timeline_start || 'high' });
+  if (draft.mission) notes.push({ lbl: 'Mission summary', val: '', conf: confidence.mission || 'high' });
+  if (draft.funding_target != null) notes.push({ lbl: 'Funding target', val: '', conf: confidence.funding_target || 'medium' });
+  if (draft.geographic_scope) notes.push({ lbl: 'Geographic scope', val: '', conf: confidence.geographic_scope || 'high' });
+  if (draft.timeline_start || draft.timeline_end) notes.push({ lbl: 'Timeline', val: '', conf: confidence.timeline_start || 'high' });
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-4">
@@ -529,17 +531,16 @@ function ReviewView({ draft, confidence, onEdit, onBack, onCreate, creating }: {
       </section>
 
       <aside className="bg-[#161b22] border border-[#30363d] rounded-xl p-5">
-        <p className="text-sm font-semibold text-white">What the AI heard</p>
-        <p className="text-[11px] text-gray-400 mb-3">Tap any field on the left to edit it in chat.</p>
+        <h2 className="text-sm font-semibold text-white mb-3">How sure the AI is</h2>
         <div className="space-y-2">
           {notes.length === 0 && <p className="text-xs text-gray-400">No inferences yet.</p>}
           {notes.map(n => (
             <div key={n.lbl} className="bg-[#0d1117] border border-[#30363d] rounded-lg p-3">
               <div className="flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-full ${n.conf === 'high' ? 'bg-green-400' : n.conf === 'medium' ? 'bg-yellow-400' : 'bg-red-400'}`} />
-                <p className="text-[11px] font-semibold text-white">{n.lbl}</p>
+                <p className="text-xs font-semibold text-white">{n.lbl}</p>
               </div>
-              <p className="text-[11px] text-gray-400 mt-1 ml-4">{n.val}</p>
+              <p className="text-xs text-gray-400 mt-1 ml-4"><span className="capitalize">{n.conf}</span>{n.val && ` · ${n.val}`}</p>
             </div>
           ))}
         </div>
@@ -559,7 +560,7 @@ function SuccessView({ draft, matchCounts, projectId }: { draft: ProjectDraft; m
   ].filter(Boolean).join('  ·  ');
   return (
     <div className="flex items-center justify-center min-h-[60vh]">
-      <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-10 max-w-xl w-full">
+      <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-5 sm:p-10 max-w-xl w-full">
         <div className="flex justify-center mb-6">
           <div className="w-16 h-16 rounded-full bg-green-500 flex items-center justify-center">
             <Check size={32} className="text-white" />
@@ -568,29 +569,29 @@ function SuccessView({ draft, matchCounts, projectId }: { draft: ProjectDraft; m
         <h2 className="text-2xl font-semibold text-center">Project created</h2>
         {subtitle && <p className="text-center text-xs text-gray-400 mt-2">{subtitle}</p>}
         {matchCounts && (
-          <div className="grid grid-cols-3 gap-3 mt-7">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-7">
             <div className="bg-[#0d1117] border border-[#30363d] rounded-lg p-4">
               <p className="text-2xl font-semibold">{matchCounts.total}</p>
-              <p className="text-[11px] text-gray-400 mt-1">Matched funders</p>
+              <p className="text-xs text-gray-400 mt-1">Matched funders</p>
             </div>
             <div className="bg-[#0d1117] border border-[#30363d] rounded-lg p-4">
               <p className="text-2xl font-semibold">{matchCounts.highFit}</p>
-              <p className="text-[11px] text-gray-400 mt-1">High-fit matches</p>
+              <p className="text-xs text-gray-400 mt-1">High-fit matches</p>
             </div>
             <div className="bg-[#0d1117] border border-[#30363d] rounded-lg p-4">
               <p className="text-2xl font-semibold">{matchCounts.closingSoon}</p>
-              <p className="text-[11px] text-gray-400 mt-1">Closing in 30 days</p>
+              <p className="text-xs text-gray-400 mt-1">Closing in 30 days</p>
             </div>
           </div>
         )}
-        <div className="flex gap-3 mt-7">
+        <div className="flex flex-wrap gap-3 mt-7">
           <button onClick={() => projectId && navigate(`/projects/${projectId}/matches`)} disabled={!projectId}
             className="flex-1 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2">
             See funder matches →
           </button>
           <button onClick={() => navigate('/dashboard')}
             className="px-5 py-2.5 bg-[#0d1117] border border-[#30363d] hover:border-[#484f58] text-white rounded-lg text-sm font-medium">
-            Back to dashboard
+            All projects
           </button>
         </div>
       </div>

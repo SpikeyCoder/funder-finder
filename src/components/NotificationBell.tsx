@@ -190,21 +190,20 @@ export default function NotificationBell() {
       <button
         onClick={onOpen}
         aria-expanded={open}
-        aria-haspopup="true"
-        aria-label={unread > 0 ? `Notifications (${unread} unread)` : 'Notifications'}
         className="relative flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] text-gray-400 hover:text-white hover:bg-white/4 rounded-lg transition-colors"
       >
-        <Bell size={18} />
+        <Bell size={18} aria-hidden="true" />
+        <span className="sr-only">Notifications</span>
         {unread > 0 && (
-          <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-semibold text-white bg-red-500 rounded-full">
-            {unread > 9 ? '9+' : unread}
+          <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-xs font-semibold text-white bg-red-600 rounded-full">
+            {unread > 9 ? '9+' : unread}<span className="sr-only"> unread</span>
           </span>
         )}
       </button>
       {open && (
         <div
-          className="absolute right-0 top-full mt-1 w-80 max-w-[calc(100vw-2rem)] bg-[#161b22] border border-[#30363d] rounded-lg shadow-xl z-50"
-          role="menu"
+          className="fixed top-16 inset-x-4 lg:absolute lg:top-full lg:left-auto lg:right-0 lg:mt-1 lg:w-80 bg-[#161b22] border border-[#30363d] rounded-lg shadow-xl z-50"
+          role="region"
           aria-label="Notifications"
         >
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#30363d]">
@@ -231,20 +230,17 @@ export default function NotificationBell() {
                 return (
                   <button
                     key={n.id}
-                    role="menuitem"
                     onClick={() => onSelect(n)}
-                    className={`w-full text-left px-4 py-3 border-b border-[#21262d] last:border-b-0 hover:bg-white/4 transition-colors ${
-                      n.read_at ? 'opacity-70' : ''
-                    }`}
+                    className="w-full text-left px-4 py-3 border-b border-[#21262d] last:border-b-0 hover:bg-white/4 transition-colors"
                   >
                     <div className="flex items-start gap-2">
                       {!n.read_at && (
                         <span className="mt-1.5 w-2 h-2 shrink-0 rounded-full bg-blue-500" aria-hidden="true" />
                       )}
                       <div className="flex-1">
-                        <p className="text-sm text-gray-200 leading-snug">{notifTitle(n)}</p>
+                        <p className={`text-sm leading-snug ${n.read_at ? 'text-gray-300' : 'text-white font-semibold'}`}>{notifTitle(n)}</p>
                         {detail && <p className="text-xs text-gray-400 mt-0.5">{detail}</p>}
-                        <p className="text-[11px] text-gray-600 mt-0.5">{relativeTime(n.created_at)}</p>
+                        <p className="text-xs text-gray-400 mt-0.5">{relativeTime(n.created_at)}</p>
                       </div>
                     </div>
                   </button>

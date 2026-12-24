@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Loader, CheckCircle, Clock, AlertTriangle, Plus, X } from 'lucide-react';
+import { Loader, CheckCircle, Circle, Clock, AlertTriangle, Plus, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
@@ -155,7 +155,7 @@ export default function MyTasksPage() {
   };
 
   if (authLoading || loading) {
-    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 flex items-center justify-center"><Loader className="animate-spin text-gray-400" size={24} /></main></>);
+    return (<><NavBar /><main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 flex items-center justify-center"><Loader className="animate-spin text-gray-400" size={24} /></main></>);
   }
 
   const allEmpty = Object.values(tasks).every(arr => arr.length === 0);
@@ -179,9 +179,8 @@ export default function MyTasksPage() {
             >
               <button onClick={() => toggleTask(task.id, task.status)}
                 aria-label={task.status === 'done' ? `Mark task "${task.title}" as not done` : `Mark task "${task.title}" as done`}
-                aria-pressed={task.status === 'done'}
-                className={`mt-0.5 shrink-0 ${task.status === 'done' ? 'text-green-400' : 'text-gray-400 hover:text-gray-300'}`}>
-                <CheckCircle size={18} aria-hidden="true" />
+                className={`-m-0.5 p-0.5 shrink-0 ${task.status === 'done' ? 'text-green-400' : 'text-gray-400 hover:text-gray-300'}`}>
+                {task.status === 'done' ? <CheckCircle size={20} aria-hidden="true" /> : <Circle size={20} aria-hidden="true" />}
               </button>
               <div className="flex-1 min-w-0">
                 <p className={`text-sm font-medium ${task.status === 'done' ? 'line-through text-gray-400' : 'text-white'}`}>{task.title}</p>
@@ -190,7 +189,7 @@ export default function MyTasksPage() {
                     <span className="text-xs text-gray-400">{task.tracked_grants.funder_name}{task.tracked_grants.grant_title ? ` — ${task.tracked_grants.grant_title}` : ''}</span>
                   )}
                   {task.projects && (
-                    <button type="button" aria-label={`Open project ${task.projects.name}`} className="text-xs text-blue-400 cursor-pointer hover:text-blue-300 hover:underline text-left" onClick={() => navigate(`/projects/${task.project_id}/tracker`)}>
+                    <button type="button" aria-label={`Open project ${task.projects.name}`} className="text-xs text-blue-400 cursor-pointer hover:text-blue-300 hover:underline text-left min-h-6" onClick={() => navigate(`/projects/${task.project_id}/tracker`)}>
                       {task.projects.name}
                     </button>
                   )}
@@ -215,7 +214,7 @@ export default function MyTasksPage() {
   return (
     <>
       <NavBar />
-      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 sm:px-6 lg:px-8 pb-12">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 sm:px-6 lg:px-8 pb-12">
         <div className="max-w-3xl mx-auto">
           <div className="flex items-center justify-between mb-8">
             <h1 className="text-3xl font-bold text-white">My Tasks</h1>
@@ -237,7 +236,7 @@ export default function MyTasksPage() {
                 <div className="flex items-center justify-center py-8"><Loader className="animate-spin text-gray-400" size={20} /></div>
               ) : grants.length === 0 ? (
                 <div className="text-sm text-gray-400 py-4">
-                  You need at least one tracked grant before adding a task. Track a grant from your matches, then come back here.
+                  Tasks belong to a tracked grant. Track one from your matches first.
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -288,8 +287,7 @@ export default function MyTasksPage() {
           {allEmpty ? (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
               <CheckCircle size={32} className="mx-auto text-gray-400 mb-3" />
-              <p className="text-gray-400 mb-2">No tasks yet.</p>
-              <p className="text-gray-400 text-sm">Create a task with the “New Task” button above, or add tasks to tracked grants from a project tracker.</p>
+              <p className="text-gray-400">No tasks yet.</p>
             </div>
           ) : (
             <>

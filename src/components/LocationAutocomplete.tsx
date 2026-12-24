@@ -327,12 +327,12 @@ export default function LocationAutocomplete({ value, onChange, hasError, placeh
               <MapPin size={13} className="text-blue-400 shrink-0" />
               <span>{suggestion.label}</span>
               {suggestion.type !== 'google' && suggestion.type !== 'city' && suggestion.type !== 'county' && (
-                <span className="ml-auto text-[10px] text-gray-600 uppercase">{suggestion.type}</span>
+                <span className="ml-auto text-xs text-gray-600 uppercase">{suggestion.type}</span>
               )}
             </button>
           ))}
           {useGoogle && (
-            <div className="px-4 py-1.5 text-[10px] text-gray-600 border-t border-[#30363d]">
+            <div className="px-4 py-1.5 text-xs text-gray-600 border-t border-[#30363d]">
               Powered by Google
             </div>
           )}

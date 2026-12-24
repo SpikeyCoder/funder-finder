@@ -55,7 +55,7 @@ export default function ContactPage() {
     <div className="min-h-screen bg-[#0d1117] text-white">
       <NavBar />
 
-      <main id="main-content" className="px-6 pt-24 pb-20 max-w-2xl mx-auto">
+      <main id="main-content" className="px-6 pt-10 sm:pt-14 pb-20 max-w-2xl mx-auto">
         <h1 className="text-4xl font-bold tracking-tight mb-2">Contact Us</h1>
         <p className="text-gray-400 mb-10">
           Have a question, feedback, or need help? Send us a message and we'll get back to you.

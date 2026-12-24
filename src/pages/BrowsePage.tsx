@@ -303,12 +303,12 @@ const BrowsePage: React.FC = () => {
     <div className="min-h-screen bg-[#0d1117] flex flex-col">
       <NavBar />
 
-      <div className="flex flex-col md:flex-row h-auto md:h-[calc(100vh-64px)]">
+      <main id="main-content" className="flex flex-col md:flex-row h-auto md:h-[calc(100vh-64px)]">
         {/* Filter Panel - Desktop Sidebar */}
         <FilterPanel filters={filters} onChange={handleFilterChange} showPeerToggle={!!user} />
 
         {/* Main Content Area */}
-        <main id="main-content" className="flex-1 flex flex-col overflow-hidden min-w-0">
+        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
           {/* Page heading — visually hidden but available to screen readers and AT */}
           <h1 className="sr-only">Browse Grants</h1>
           {/* Results Header */}
@@ -516,7 +516,7 @@ const BrowsePage: React.FC = () => {
                       disabled={loading}
                       className={`px-3 py-2 rounded-sm transition-colors ${
                         currentPage === pageNum
-                          ? 'bg-[#58a6ff] text-white'
+                          ? 'bg-blue-600 text-white'
                           : 'bg-[#0d1117] border border-[#30363d] text-gray-300 hover:border-[#58a6ff] hover:text-white disabled:opacity-50'
                       }`}
                     >
@@ -535,8 +535,8 @@ const BrowsePage: React.FC = () => {
               </button>
             </div>
           )}
-        </main>
-      </div>
+        </div>
+      </main>
       <Footer />
     </div>
   );

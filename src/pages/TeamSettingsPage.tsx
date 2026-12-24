@@ -193,7 +193,7 @@ export default function TeamSettingsPage() {
   return (
     <div className="min-h-screen bg-[#0d1117] text-white">
       <NavBar />
-      <main id="main-content" className="max-w-5xl mx-auto px-4 sm:px-6 pt-20 pb-12">
+      <main id="main-content" className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 pb-12">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold">Team</h1>
@@ -387,7 +387,7 @@ export default function TeamSettingsPage() {
             {myRole !== 'partner' && (
               <section>
                 <h2 className={heading}>What each role can do</h2>
-                <div className="bg-[#161b22] border border-[#30363d] rounded-lg overflow-x-auto">
+                <div tabIndex={0} role="region" aria-label="What each role can do" className="bg-[#161b22] border border-[#30363d] rounded-lg relative overflow-x-auto">
                   <table className="w-full text-sm">
                     <caption className="sr-only">What each role can do</caption>
                     <thead>

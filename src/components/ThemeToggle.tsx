@@ -1,30 +1,44 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Sun, Moon } from 'lucide-react';
 
-export default function ThemeToggle() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    if (typeof window !== 'undefined') {
-      return (localStorage.getItem('fm_theme') as 'dark' | 'light') || 'dark';
-    }
-    return 'dark';
-  });
+type Theme = 'dark' | 'light';
 
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'light') {
-      root.classList.add('light-mode');
-    } else {
-      root.classList.remove('light-mode');
+function storedTheme(): Theme {
+  try {
+    return localStorage.getItem('fm_theme') === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function applyTheme(theme: Theme) {
+  document.documentElement.classList.toggle('light-mode', theme === 'light');
+}
+
+// On load rather than on mount: the toggle sits in the nav, which only appears
+// once a page's code has arrived, and the page must not flash dark until then.
+applyTheme(storedTheme());
+
+export default function ThemeToggle() {
+  const [theme, setTheme] = useState<Theme>(storedTheme);
+  const next = theme === 'dark' ? 'light' : 'dark';
+
+  const toggle = () => {
+    applyTheme(next);
+    setTheme(next);
+    try {
+      localStorage.setItem('fm_theme', next);
+    } catch {
+      /* the choice still applies to this visit */
     }
-    localStorage.setItem('fm_theme', theme);
-  }, [theme]);
+  };
 
   return (
     <button
-      onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-      className="fixed bottom-4 right-4 z-50 flex items-center justify-center w-10 h-10 rounded-full bg-[#21262d] border border-[#30363d] text-gray-400 hover:text-white hover:bg-[#30363d] transition-colors shadow-lg"
-      aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-      title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+      onClick={toggle}
+      className="flex items-center justify-center w-11 h-11 shrink-0 rounded-lg text-gray-400 hover:text-white hover:bg-white/4 transition-colors"
+      aria-label={`Switch to ${next} mode`}
+      title={`Switch to ${next} mode`}
     >
       {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
     </button>

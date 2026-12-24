@@ -28,7 +28,7 @@ export default function Landing() {
         </p>
         <button
           onClick={() => navigate('/mission')}
-          className="mt-8 inline-flex items-center gap-3 bg-white text-gray-900 rounded-2xl px-10 py-4 text-lg font-semibold hover:bg-gray-100 transition shadow-lg"
+          className="mt-8 inline-flex items-center gap-3 cta-primary bg-white text-gray-900 rounded-2xl px-10 py-4 text-lg font-semibold hover:bg-gray-100 transition shadow-lg"
         >
           <Search size={22} />
           Find Funders

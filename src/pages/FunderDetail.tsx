@@ -1,4 +1,4 @@
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Bookmark, BookmarkCheck, Copy, Globe, MapPin, User, Mail, TrendingUp, ChevronDown, ChevronUp, BarChart3, Users, Map, Loader2, FileText, Info, Sparkles } from 'lucide-react';
 import GlossaryTooltip from '../components/GlossaryTooltip';
@@ -9,6 +9,7 @@ import { getEdgeFunctionHeaders, supabase } from '../lib/supabase';
 import LoginModal from '../components/LoginModal';
 import { GivingTrendsChart, GeoBarChart, GeoHeatMap, StatCard, InsightsSkeleton, fmtDollar } from '../components/InsightCharts';
 import Footer from '../components/Footer';
+import ScrollRegion from '../components/ScrollRegion';
 import NavBar from '../components/NavBar';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
@@ -283,8 +284,8 @@ export default function FunderDetail() {
   return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white py-12 px-6 flex flex-col">
-      <main id="main-content" className="max-w-2xl mx-auto">
+      <div className="min-h-screen bg-[#0d1117] text-white py-8 sm:py-12 px-4 sm:px-6 flex flex-col">
+      <main id="main-content" className="w-full max-w-2xl mx-auto">
         <button
           onClick={() => {
             // If there's real navigation history, go back; otherwise fall back to /search
@@ -300,10 +301,10 @@ export default function FunderDetail() {
           Back
         </button>
 
-        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-8">
+        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-5 sm:p-8">
           {/* Header */}
-          <div className="flex items-start justify-between mb-2">
-            <h1 className="text-3xl font-bold">{funder.name}</h1>
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+            <h1 className="text-2xl sm:text-3xl font-bold min-w-0 wrap-break-word">{funder.name}</h1>
             <button
               onClick={toggleSave}
               className={`inline-flex items-center gap-2 border rounded-xl px-4 py-2 min-h-[44px] text-sm transition-colors ${saved ? 'border-blue-600 text-blue-400 bg-blue-900/20' : 'border-[#30363d] hover:bg-[#21262d]'}`}
@@ -373,7 +374,6 @@ export default function FunderDetail() {
             <>
               <div className="mb-6">
                 <h2 className="text-lg font-semibold mb-3">Similar Past Grantees</h2>
-                <p className="text-xs text-blue-400 font-semibold mb-3">Top 3 related grantees used in your match</p>
                 <div className="space-y-3">
                   {funder.similar_past_grantees.slice(0, 3).map((grantee, idx) => (
                     <div key={`${funder.id}-detail-grantee-${idx}`} className="border border-[#30363d] rounded-lg p-3 bg-[#0d1117]">
@@ -483,13 +483,7 @@ export default function FunderDetail() {
                   </div>
                   {expandedSections.trends ? <ChevronUp size={16} className="text-gray-400" /> : <ChevronDown size={16} className="text-gray-400" />}
                 </button>
-                <button
-                  onClick={(e) => { e.stopPropagation(); }}
-                  className="ml-2 shrink-0"
-                  aria-label="What is a 990?"
-                >
-                  <GlossaryTooltip term="990" />
-                </button>
+                <GlossaryTooltip term="990" className="ml-2 shrink-0" />
                 </div>
                 {expandedSections.trends && (
                   <div className="space-y-4">
@@ -592,7 +586,7 @@ export default function FunderDetail() {
                       {expandedSections.recipients ? <ChevronUp size={16} className="text-gray-400" /> : <ChevronDown size={16} className="text-gray-400" />}
                     </button>
                     {expandedSections.recipients && (
-                      <div className="overflow-x-auto">
+                      <ScrollRegion label="Key recipients">
                         <table className="w-full text-sm">
                           <thead>
                             <tr className="text-gray-400 text-xs border-b border-[#30363d]">
@@ -610,7 +604,9 @@ export default function FunderDetail() {
                                 onClick={() => r.granteeEin && navigate(`/recipient/${r.granteeEin}`)}
                               >
                                 <td className="py-2 pr-3 max-w-[200px] truncate">
-                                  <span className={r.granteeEin ? 'text-blue-400 hover:underline' : 'text-gray-200'}>{r.granteeName}</span>
+                                  {r.granteeEin
+                                    ? <Link to={`/recipient/${r.granteeEin}`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:underline">{r.granteeName}</Link>
+                                    : <span className="text-gray-200">{r.granteeName}</span>}
                                 </td>
                                 <td className="py-2 px-2 text-right text-gray-300 whitespace-nowrap">{fmtDollar(r.totalAmount)}</td>
                                 <td className="py-2 px-2 text-right text-gray-400">{r.grantCount}</td>
@@ -627,7 +623,7 @@ export default function FunderDetail() {
                             {showAllRecipients ? 'Show fewer' : `View all ${insights.keyRecipients.length} recipients`}
                           </button>
                         )}
-                      </div>
+                      </ScrollRegion>
                     )}
                   </div>
                   <hr className="border-[#30363d] mb-6" />
@@ -687,13 +683,8 @@ export default function FunderDetail() {
                 </div>
                 <div className="bg-[#0d1117] border border-[#30363d] rounded-xl px-5 py-4">
                   <p className="text-sm text-gray-300 mb-3">
-                    Detailed IRS 990 grant history isn't available for this funder yet. This is common for smaller or newer foundations, donor-advised funds, and corporate giving programs that publish limited public filings.
+                    No detailed IRS 990 grant history for this funder yet.
                   </p>
-                  <ul className="list-disc ml-5 text-xs text-gray-400 space-y-1 mb-3">
-                    <li>Use the contact details below to reach out directly.</li>
-                    <li>Check the funder's website for current giving guidelines.</li>
-                    <li>See &ldquo;Similar Funders&rdquo; below for comparable foundations with richer data.</li>
-                  </ul>
                   {insights?.dataQuality && insights.dataQuality.totalRecords > 0 && (
                     <p className="text-xs text-gray-400">
                       {insights.dataQuality.totalRecords.toLocaleString()} partial record{insights.dataQuality.totalRecords === 1 ? '' : 's'} on file
@@ -730,9 +721,9 @@ export default function FunderDetail() {
                   ) : (
                     <>
                       <p className="text-sm text-gray-400 mb-3">
-                        {peerFundedOrgs.length} organization{peerFundedOrgs.length === 1 ? '' : 's'} similar to your mission {peerFundedOrgs.length === 1 ? 'has' : 'have'} received grants from this funder &mdash; a strong signal it supports work like yours.
+                        {peerFundedOrgs.length} organization{peerFundedOrgs.length === 1 ? '' : 's'} like yours {peerFundedOrgs.length === 1 ? 'has' : 'have'} received grants from this funder.
                       </p>
-                      <div className="overflow-x-auto">
+                      <ScrollRegion label="Peer organizations funded">
                         <table className="w-full text-sm">
                           <thead>
                             <tr className="text-gray-400 text-xs border-b border-[#30363d]">
@@ -750,7 +741,9 @@ export default function FunderDetail() {
                                 onClick={() => r.granteeEin && navigate(`/recipient/${r.granteeEin}`)}
                               >
                                 <td className="py-2 pr-3 max-w-[200px] truncate">
-                                  <span className={r.granteeEin ? 'text-blue-400 hover:underline' : 'text-gray-200'}>{r.granteeName}</span>
+                                  {r.granteeEin
+                                    ? <Link to={`/recipient/${r.granteeEin}`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:underline">{r.granteeName}</Link>
+                                    : <span className="text-gray-200">{r.granteeName}</span>}
                                 </td>
                                 <td className="py-2 px-2 text-right text-gray-300 whitespace-nowrap">{fmtDollar(r.totalAmount)}</td>
                                 <td className="py-2 px-2 text-right text-gray-400">{r.grantCount}</td>
@@ -759,8 +752,8 @@ export default function FunderDetail() {
                             ))}
                           </tbody>
                         </table>
-                        <p className="text-xs text-gray-400 mt-2">Peers identified from your mission via FunderMatch, cross-referenced against this funder's IRS 990 grantees.</p>
-                      </div>
+                        <p className="text-xs text-gray-400 mt-2">Matched on your mission, from this funder's IRS 990 grantees</p>
+                      </ScrollRegion>
                     </>
                   )
                 )}
@@ -790,7 +783,7 @@ export default function FunderDetail() {
                       {[1,2,3].map(i => <div key={i} className="h-12 bg-[#21262d] rounded-xl animate-pulse" />)}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <ScrollRegion label="Similar funders">
                       <table className="w-full text-sm">
                         <thead>
                           <tr className="text-gray-400 text-xs border-b border-[#30363d]">
@@ -807,7 +800,9 @@ export default function FunderDetail() {
                               className="border-b border-[#30363d]/50 hover:bg-[#21262d]/30 cursor-pointer"
                               onClick={() => navigate(`/funder/${p.id}`, { state: { funder: { id: p.id, name: p.name, state: p.state } as Funder } })}
                             >
-                              <td className="py-2 pr-3 text-gray-200 max-w-[200px] truncate">{p.name}</td>
+                              <td className="py-2 pr-3 max-w-[200px] truncate">
+                                <Link to={`/funder/${p.id}`} state={{ funder: { id: p.id, name: p.name, state: p.state } }} onClick={e => e.stopPropagation()} className="text-blue-400 hover:underline">{p.name}</Link>
+                              </td>
                               <td className="py-2 px-2 text-right text-gray-400">{p.sharedCount}</td>
                               <td className="py-2 px-2 text-right text-gray-400">{p.state || '—'}</td>
                               <td className="py-2 pl-2 text-right">
@@ -820,7 +815,7 @@ export default function FunderDetail() {
                         </tbody>
                       </table>
                       <p className="text-xs text-gray-400 mt-2">Based on shared grant recipients over the last 5 years</p>
-                    </div>
+                    </ScrollRegion>
                   )
                 )}
               </div>
@@ -833,7 +828,6 @@ export default function FunderDetail() {
             <div className="mb-6">
               <h2 className="text-lg font-semibold mb-3">Recommended Next Step</h2>
               <div className="bg-[#0d1117] border border-blue-800 rounded-xl px-5 py-4">
-                <p className="text-sm text-gray-400 mb-3">Find a warm introduction through your professional network</p>
                 <a
                   href={`https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(funder.name)}&currentCompany=${encodeURIComponent(funder.name)}&network=%5B%22F%22%2C%22S%22%5D`}
                   target="_blank"
@@ -843,7 +837,7 @@ export default function FunderDetail() {
                   <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
                   Find your connections at {funder.name}
                 </a>
-                <p className="text-xs text-gray-400 mt-2">Opens LinkedIn filtered to current employees who are your 1st or 2nd degree connections</p>
+                <p className="text-xs text-gray-400 mt-2">Shows current employees you know, directly or through one person</p>
               </div>
             </div>
             <hr className="border-[#30363d] mb-6" />

@@ -1,4 +1,4 @@
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, MapPin, Calendar, Building2, Users, Bookmark, BookmarkCheck, GraduationCap, DollarSign } from 'lucide-react';
 import { RecipientProfile as RecipientProfileType, PeerEntry, Funder, GeoEntry } from '../types';
@@ -7,6 +7,7 @@ import { GeoBarChart, StatCard, fmtDollar } from '../components/InsightCharts';
 import { useAuth } from '../contexts/AuthContext';
 // localStorage storage utils removed — all save/unsave goes through Supabase with auth
 import LoginModal from '../components/LoginModal';
+import ScrollRegion from '../components/ScrollRegion';
 import NavBar from '../components/NavBar';
 import Toast from '../components/Toast';
 import PeerComparison from '../components/PeerComparison';
@@ -154,7 +155,7 @@ export default function RecipientProfile() {
     return (
       <>
         <NavBar />
-        <div className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
+        <main id="main-content" className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
           <div className="animate-pulse space-y-4 w-full max-w-2xl px-6">
             <div className="h-8 bg-[#21262d] rounded-sm w-64" />
             <div className="h-4 bg-[#21262d] rounded-sm w-40" />
@@ -163,7 +164,7 @@ export default function RecipientProfile() {
             </div>
             <div className="h-48 bg-[#21262d] rounded-xl mt-4" />
           </div>
-        </div>
+        </main>
       </>
     );
   }
@@ -172,13 +173,13 @@ export default function RecipientProfile() {
     return (
       <>
         <NavBar />
-        <div className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
+        <main id="main-content" className="min-h-screen bg-[#0d1117] text-white flex items-center justify-center">
           <div className="text-center">
             <p className="text-2xl font-bold mb-4">Recipient not found</p>
             <p className="text-gray-400 text-sm mb-6">{error || 'No data available for this organization.'}</p>
             <button onClick={() => navigate('/search')} className="text-blue-400 hover:underline">Search organizations</button>
           </div>
-        </div>
+        </main>
       </>
     );
   }
@@ -234,7 +235,7 @@ export default function RecipientProfile() {
   return (
     <>
       <NavBar />
-      <div className="min-h-screen bg-[#0d1117] text-white py-12 px-6">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] text-white py-8 sm:py-12 px-4 sm:px-6">
       <div className="max-w-2xl mx-auto">
         <button
           onClick={() => navigate(-1)}
@@ -244,7 +245,7 @@ export default function RecipientProfile() {
           Back
         </button>
 
-        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-8">
+        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-5 sm:p-8">
           {/* Header */}
           <div className="mb-2">
             <div className="flex items-center gap-2 mb-1">
@@ -257,7 +258,7 @@ export default function RecipientProfile() {
                 </span>
               )}
             </div>
-            <h1 className="text-3xl font-bold mt-2">{profile.name}</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold mt-2 wrap-break-word">{profile.name}</h1>
           </div>
 
           {(profile.location.city || profile.location.state) && (
@@ -342,21 +343,21 @@ export default function RecipientProfile() {
             <>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-lg font-semibold">Top Funders</h2>
-                <span className="text-xs text-gray-400">Click bookmark to add to your prospects</span>
               </div>
               {dafCount > 0 && (
                 <button
                   onClick={() => setFilterDafs(prev => !prev)}
+                  aria-pressed={filterDafs}
                   className={`mb-3 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors ${
                     filterDafs
                       ? 'bg-amber-900/30 border-amber-700/50 text-amber-400 hover:bg-amber-900/50'
                       : 'bg-[#21262d] border-[#30363d] text-gray-400 hover:text-gray-200 hover:border-gray-500'
                   }`}
                 >
-                  {filterDafs ? `Showing without DAFs (${dafCount} hidden)` : 'Filter out Donor Advised Funds'}
+                  {filterDafs ? `Donor-advised funds hidden (${dafCount})` : 'Hide donor-advised funds'}
                 </button>
               )}
-              <div className="overflow-x-auto mb-2">
+              <ScrollRegion label="Top funders" className="mb-2">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-gray-400 text-xs border-b border-[#30363d]">
@@ -364,7 +365,7 @@ export default function RecipientProfile() {
                       <th className="text-right py-2 px-2">Total</th>
                       <th className="text-right py-2 px-2">Grants</th>
                       <th className="text-right py-2 px-2">Last</th>
-                      <th className="py-2 pl-2 w-8"></th>
+                      <th className="py-2 pl-2 w-8"><span className="sr-only">Save</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -377,8 +378,8 @@ export default function RecipientProfile() {
                         <td className="py-2 pr-3 max-w-[200px]">
                           <div className="flex items-center gap-2">
                             <Building2 size={12} className={f.isDaf ? 'text-amber-400 shrink-0' : 'text-blue-400 shrink-0'} />
-                            <span className="text-gray-200 truncate">{f.funderName}</span>
-                            {f.isDaf && <span className="text-[10px] text-amber-400/70 bg-amber-900/20 border border-amber-800/30 px-1.5 py-0.5 rounded-sm shrink-0">DAF</span>}
+                            <Link to={`/funder/${f.funderId}`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:underline truncate">{f.funderName}</Link>
+                            {f.isDaf && <span className="text-xs text-amber-400 bg-amber-900/20 border border-amber-800/30 px-1.5 py-0.5 rounded-sm shrink-0">DAF</span>}
                           </div>
                         </td>
                         <td className="py-2 px-2 text-right text-gray-300 whitespace-nowrap">{fmtDollar(f.totalAmount)}</td>
@@ -387,7 +388,9 @@ export default function RecipientProfile() {
                         <td className="py-2 pl-2 text-center">
                           <button
                             onClick={(e) => toggleSave(e, f.funderId, f.funderName)}
-                            className="p-1 rounded-sm hover:bg-white/10 transition-colors"
+                            className="p-1.5 rounded-sm hover:bg-white/10 transition-colors"
+                            aria-pressed={savedIds.has(f.funderId)}
+                            aria-label={`Save ${f.funderName}`}
                             title={savedIds.has(f.funderId) ? 'Remove from saved' : 'Save funder'}
                           >
                             {savedIds.has(f.funderId) ? (
@@ -401,7 +404,7 @@ export default function RecipientProfile() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollRegion>
               {/* FEAT-002: Prominent bulk-save CTA */}
               {visibleFunders.filter(f => !savedIds.has(f.funderId)).length > 0 && (
                 <button
@@ -478,6 +481,7 @@ export default function RecipientProfile() {
               {uniCount > 0 && !peersLoading && (
                 <button
                   onClick={() => setFilterUniversities(prev => !prev)}
+                  aria-pressed={filterUniversities}
                   className={`mb-3 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-1.5 ${
                     filterUniversities
                       ? 'bg-purple-900/30 border-purple-700/50 text-purple-400 hover:bg-purple-900/50'
@@ -485,7 +489,7 @@ export default function RecipientProfile() {
                   }`}
                 >
                   <GraduationCap size={12} />
-                  {filterUniversities ? `Showing without universities (${uniCount} hidden)` : 'Filter out universities & colleges'}
+                  {filterUniversities ? `Universities hidden (${uniCount})` : 'Hide universities'}
                 </button>
               )}
               {peersLoading ? (
@@ -493,7 +497,7 @@ export default function RecipientProfile() {
                   {[1,2,3].map(i => <div key={i} className="h-12 bg-[#21262d] rounded-xl animate-pulse" />)}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <ScrollRegion label="Similar organizations">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="text-gray-400 text-xs border-b border-[#30363d]">
@@ -511,7 +515,7 @@ export default function RecipientProfile() {
                           className="border-b border-[#30363d]/50 hover:bg-[#21262d]/30 cursor-pointer"
                           onClick={() => navigate(`/recipient/${p.id}`)}
                         >
-                          <td className="py-2 pr-3 text-gray-200 max-w-[200px] truncate">{p.name?.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')}</td>
+                          <td className="py-2 pr-3 max-w-[200px] truncate"><Link to={`/recipient/${p.id}`} onClick={e => e.stopPropagation()} className="text-blue-400 hover:underline">{p.name?.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')}</Link></td>
                           <td className="py-2 px-2 text-right text-gray-400">{p.state || '—'}</td>
                           <td className="py-2 px-2 text-right text-gray-300 whitespace-nowrap">
                             {p.totalFunding ? fmtDollar(p.totalFunding) : '—'}
@@ -536,7 +540,7 @@ export default function RecipientProfile() {
                     </tbody>
                   </table>
                   <p className="text-xs text-gray-400 mt-2">Based on NTEE classification, geography, and funding patterns</p>
-                </div>
+                </ScrollRegion>
               )}
             </>
           )}
@@ -586,7 +590,7 @@ export default function RecipientProfile() {
           onClose={() => setComparePeer(null)}
         />
       )}
-    </div>
+    </main>
     </>
   );
 }

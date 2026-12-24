@@ -17,7 +17,7 @@ interface ProjectWithCounts {
 
 export default function DashboardPage() {
   useEffect(() => {
-    document.title = 'Dashboard | FunderMatch';
+    document.title = 'Projects | FunderMatch';
     const desc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     if (desc) desc.content = 'Your nonprofit fundraising hub — saved funders, projects, and tasks.';
   }, []);
@@ -103,12 +103,12 @@ export default function DashboardPage() {
     <button
       key={project.id}
       onClick={() => navigate(`/projects/${project.id}`)}
-      className="bg-[#161b22] border border-[#30363d] rounded-lg p-6 hover:border-[#58a6ff] hover:shadow-lg transition-all duration-200 text-left group"
+      className="bg-[#161b22] border border-[#30363d] rounded-lg p-6 hover:border-[#58a6ff] hover:shadow-lg transition-all duration-200 text-left group flex flex-col"
     >
       {/* Project Name */}
-      <h3 className="text-lg font-semibold text-white group-hover:text-[#58a6ff] transition-colors mb-2">
+      <span role="heading" aria-level={2} className="block text-lg font-semibold text-white group-hover:text-[#58a6ff] transition-colors mb-2">
         {project.name}
-      </h3>
+      </span>
 
       {/* Description */}
       {project.description && (
@@ -118,7 +118,7 @@ export default function DashboardPage() {
       )}
 
       {/* Stats */}
-      <div className="grid grid-cols-2 gap-4 mb-4">
+      <div className="w-full grid grid-cols-2 gap-4 mb-4 mt-auto">
         <div className="bg-[#0d1117] rounded-sm p-3">
           <div className="text-xs text-gray-400 uppercase tracking-wide">Matched</div>
           <div className="text-2xl font-bold text-white">
@@ -145,7 +145,7 @@ export default function DashboardPage() {
     return (
       <>
         <NavBar />
-        <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 sm:px-6 lg:px-8">
+        <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 sm:px-6 lg:px-8">
           <div className="flex justify-center items-center py-12">
             <div className="text-gray-400">Loading your projects...</div>
           </div>
@@ -157,13 +157,12 @@ export default function DashboardPage() {
   return (
     <>
       <NavBar />
-      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-20 px-4 sm:px-6 lg:px-8 pb-12">
+      <main id="main-content" className="min-h-screen bg-[#0d1117] pt-8 px-4 sm:px-6 lg:px-8 pb-12">
         <div className="max-w-7xl mx-auto">
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
             <div>
-              <h1 className="text-3xl sm:text-4xl font-bold text-white">Your Projects</h1>
-              <p className="text-gray-400 mt-2">Manage and track your funding initiatives</p>
+              <h1 className="text-3xl sm:text-4xl font-bold text-white">Projects</h1>
             </div>
             <button
               onClick={() => navigate('/projects/new/chat')}
@@ -185,10 +184,7 @@ export default function DashboardPage() {
           {projects.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 bg-[#161b22] border border-[#30363d] rounded-lg">
               <div className="text-center max-w-md">
-                <h2 className="text-xl font-semibold text-white mb-3">No projects yet</h2>
-                <p className="text-gray-400 mb-6">
-                  Create your first project to start discovering funders tailored to a specific initiative.
-                </p>
+                <h2 className="text-xl font-semibold text-white mb-6">No projects yet</h2>
                 <button
                   onClick={() => navigate('/projects/new/chat')}
                   className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg font-medium transition-colors"
