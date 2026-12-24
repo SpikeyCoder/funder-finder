@@ -62,9 +62,28 @@ We serve 120 students in two schools.
 Budget
 Cost is 5 * 3 * 2 and a footnote* here.`);
   assert.equal(plainDraft(''), '');
-  for (const kept of ['Sincerely,\nJane\nDirector', '| A | B |\n|---|---|\n| 1 | 2 |']) {
+  for (const kept of ['Sincerely,\nJane\nDirector', 'Yes | No\nMaybe']) {
     assert.equal(plainDraft(kept), kept);
     assert.deepEqual(draftBlocks(kept), [{ kind: 'paragraph', text: kept }]);
   }
   assert.equal(plainDraft('## Experience with C#\n## Closed ##'), 'Experience with C#\nClosed');
+});
+
+test('a table is laid out as one, and copied as columns', () => {
+  const table = 'Budget:\n| Item | Amount |\n|:---|---:|\n| **Staff** | $31,000 |\n| Rent \\| power |\n| Total | $1 | extra |\nThat is all.';
+  assert.deepEqual(draftBlocks(table), [
+    { kind: 'paragraph', text: 'Budget:' },
+    { kind: 'table', header: ['Item', 'Amount'], rows: [['**Staff**', '$31,000'], ['Rent | power', ''], ['Total', '$1 | extra']] },
+    { kind: 'paragraph', text: 'That is all.' },
+  ]);
+  assert.equal(plainDraft(table), 'Budget:\nItem\tAmount\nStaff\t$31,000\nRent | power\t\nTotal\t$1 | extra\nThat is all.');
+  // An empty cell keeps its column, at the end too
+  assert.deepEqual(draftBlocks('| A | B |\n|---|---|\n| | |')[0].rows, [['', '']]);
+  assert.deepEqual(draftBlocks('A | B\n--|--\n1 | 2')[0], { kind: 'table', header: ['A', 'B'], rows: [['1', '2']] });
+  // Nor does it move the header along when the draft is copied
+  assert.equal(plainDraft('|  | Year 1 |\n|---|---|\n| Staff | 5 | |'), '\tYear 1\nStaff\t5');
+  // A heading or a list right under it is not a row
+  assert.deepEqual(draftBlocks('| A | B |\n|---|---|\n| 1 | 2 |\n## Goals | Outcomes\n- pick A | B').map(b => b.kind), ['table', 'heading', 'item']);
+  // A rule under other text, or with other columns, makes no table
+  assert.equal(draftBlocks('| A | B |\n|---|\n| 1 | 2 |')[0].kind, 'paragraph');
 });

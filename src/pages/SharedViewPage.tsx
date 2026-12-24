@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import NavBar from '../components/NavBar';
 import ScrollRegion from '../components/ScrollRegion';
 import StatusPill from '../components/StatusPill';
+import { showDay } from '../lib/day';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
 const SHARE_LINK_URL = `${SUPABASE_URL}/functions/v1/share-link`;
@@ -108,7 +109,7 @@ export default function SharedViewPage() {
                     {grant.awarded_amount ? `$${grant.awarded_amount.toLocaleString()}` : '—'}
                   </td>
                   <td className="p-3 text-gray-400">
-                    {grant.deadline ? new Date(grant.deadline).toLocaleDateString() : '—'}
+                    {grant.deadline ? showDay(grant.deadline) : '—'}
                   </td>
                 </tr>
               ))}

@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
 import type { GrantTask, PortfolioGrant } from '../types';
+import { showDay } from '../lib/day';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
 const GRANT_TASKS_URL = `${SUPABASE_URL}/functions/v1/grant-tasks`;
@@ -199,7 +200,7 @@ export default function MyTasksPage() {
                   {task.due_date && (
                     <span className={`text-xs flex items-center gap-1 ${task.is_overdue ? 'text-red-400' : 'text-gray-400'}`}>
                       <Clock size={10} />
-                      {new Date(task.due_date).toLocaleDateString()}
+                      {showDay(task.due_date)}
                     </span>
                   )}
                 </div>

@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
+import { showDay } from '../lib/day';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 import { safeSession } from '../lib/safeStorage';
 
@@ -91,7 +92,7 @@ function timelineSummary(d: ProjectDraft): string | null {
   if (!start && !end) return null;
   const range = start && end ? `${start} → ${end}` : start || end;
   const need = d.funding_needed_by
-    ? `  ·  Funding by ${new Date(d.funding_needed_by).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+    ? `  ·  Funding by ${showDay(d.funding_needed_by, { month: 'short', day: 'numeric', year: 'numeric' }, 'en-US')}`
     : '';
   return `${range}${need}`;
 }

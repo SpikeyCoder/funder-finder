@@ -47,12 +47,12 @@ Deno.serve(async (req: Request) => {
     const decided = awardedGrants.length + rejectedGrants.length;
     const winRate = decided > 0 ? Math.round((awardedGrants.length / decided) * 100) : null;
 
-    const now = new Date();
-    const thirtyDaysOut = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    // Days, so one due today still counts
+    const today = new Date().toISOString().slice(0, 10);
+    const thirtyDaysOut = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const upcomingDeadlines = grants.filter((g: any) => {
       if (!g.deadline || g.pipeline_statuses?.is_terminal) return false;
-      const dl = new Date(g.deadline);
-      return dl >= now && dl <= thirtyDaysOut;
+      return g.deadline >= today && g.deadline <= thirtyDaysOut;
     }).length;
 
     const statusCounts: Record<string, { name: string; color: string; count: number }> = {};

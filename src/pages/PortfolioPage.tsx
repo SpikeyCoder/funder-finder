@@ -7,6 +7,7 @@ import ScrollRegion from '../components/ScrollRegion';
 import StatusPill from '../components/StatusPill';
 import NavBar from '../components/NavBar';
 import type { PortfolioMetrics, PortfolioGrant } from '../types';
+import { isPast, showDay } from '../lib/day';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
 const PORTFOLIO_URL = `${SUPABASE_URL}/functions/v1/portfolio`;
@@ -101,7 +102,7 @@ export default function PortfolioPage() {
       if (!g.deadline) return false;
       const d = new Date(g.deadline).getTime();
       if (filterDeadlineFrom && d < new Date(filterDeadlineFrom).getTime()) return false;
-      if (filterDeadlineTo && d > new Date(filterDeadlineTo).getTime() + 86400000) return false;
+      if (filterDeadlineTo && d > new Date(filterDeadlineTo).getTime()) return false;
       return true;
     })
     .sort((a, b) => {
@@ -346,7 +347,7 @@ export default function PortfolioPage() {
                   </thead>
                   <tbody className="divide-y divide-[#30363d]">
                     {filteredGrants.map(g => {
-                      const isOverdue = g.deadline && new Date(g.deadline) < new Date() && !['awarded', 'rejected'].includes(g.status_slug);
+                      const isOverdue = g.deadline && isPast(g.deadline) && !['awarded', 'rejected'].includes(g.status_slug);
                       return (
                         <tr key={g.id} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => navigate(`/projects/${g.project_id}/tracker`)}>
                           <td className="px-4 py-3 text-gray-400 text-sm">{g.project_name}</td>
@@ -362,7 +363,7 @@ export default function PortfolioPage() {
                             {g.deadline ? (
                               <span className={`text-sm ${isOverdue ? 'text-red-400 font-medium' : 'text-gray-300'}`}>
                                 {isOverdue && <AlertTriangle size={12} className="inline mr-1" />}
-                                {new Date(g.deadline).toLocaleDateString()}
+                                {showDay(g.deadline)}
                               </span>
                             ) : <span className="text-gray-600 text-sm">—</span>}
                           </td>
