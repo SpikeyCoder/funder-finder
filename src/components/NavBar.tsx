@@ -36,7 +36,7 @@ export default function NavBar() {
   const isActive = (path: string) => location.pathname === path || location.pathname.startsWith(path + '/');
 
   const linkClass = (path: string) =>
-    `px-2 xl:px-4 py-2 min-h-[44px] flex items-center whitespace-nowrap text-sm font-medium rounded-lg transition-colors ${
+    `px-2 xl:px-3 py-2 min-h-[44px] flex items-center whitespace-nowrap text-sm font-medium rounded-lg transition-colors ${
       isActive(path)
         ? 'text-white bg-white/8'
         : 'text-gray-400 hover:text-white hover:bg-white/4'
