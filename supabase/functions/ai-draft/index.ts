@@ -66,6 +66,8 @@ Deno.serve(async (req: Request) => {
   if (!_ipLimit.allow && _ipLimit.response) return _ipLimit.response;
   if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405);
 
+  // Says the grant's draft is no longer being written, when it ends without a new one
+  let stopWriting = async () => {};
   try {
     const { userId } = await authFromRequest(req);
     const supabase = adminClient();
@@ -109,6 +111,19 @@ Deno.serve(async (req: Request) => {
     if ((grantInfo.error && grant_id) || (project.error && project_id) || userProfile.error) {
       // Generic message — do not echo Postgres error strings to the client.
       return json(req, { error: 'Could not load required data' }, 400);
+    }
+
+    // A page opened meanwhile waits for this draft instead of showing the one before it
+    const keep = Boolean(grant_id && !section);
+    if (keep) {
+      const { error: markError } = await supabase
+        .from('tracked_grant_drafts')
+        .upsert({ tracked_grant_id: grant_id, user_id: userId, writing_since: new Date().toISOString() });
+      if (markError) console.error('[ai-draft] draft not marked as being written:', markError.message);
+      stopWriting = async () => {
+        const { error } = await supabase.from('tracked_grant_drafts').update({ writing_since: null }).eq('tracked_grant_id', grant_id);
+        if (error) console.error('[ai-draft] draft still marked as being written:', error.message);
+      };
     }
 
     // ── Load reference documents ──────────────────────────────────────────
@@ -394,12 +409,38 @@ Deno.serve(async (req: Request) => {
       console.error('[ai-draft] generation failed:', err);
     }
     // No template in its place: a draft with blanks reads as a finished answer
-    if (!draft) return json(req, { error: 'The AI could not write this draft. Please try again.' }, 502);
+    if (!draft) {
+      await stopWriting();
+      return json(req, { error: 'The AI could not write this draft. Please try again.' }, 502);
+    }
+
+    // Figures the model recalled, since the web search found too little
+    const unverified = Boolean(research?.fallbackUsed && research.statistics.length > 0);
+
+    // Kept with the grant, in place of the draft before it, so it is there even if the page was closed
+    let saved = false;
+    if (keep) {
+      const { error: saveError } = await supabase
+        .from('tracked_grant_drafts')
+        .upsert({
+          tracked_grant_id: grant_id,
+          user_id: userId,
+          content: draft,
+          unverified_statistics: unverified,
+          writing_since: null,
+          created_at: new Date().toISOString(),
+        });
+      if (saveError) {
+        console.error('[ai-draft] draft not saved:', saveError.message);
+        await stopWriting();
+      }
+      saved = !saveError;
+    }
 
     return json(req, {
       draft,
-      // Figures the model recalled, since the web search found too little
-      unverified_statistics: Boolean(research?.fallbackUsed && research.statistics.length > 0),
+      saved,
+      unverified_statistics: unverified,
       reference_docs_used: referenceDocsUsed.length,
       reference_docs_unused: reference_doc_ids.length - referenceDocsUsed.length,
       learning_signals: {
@@ -412,6 +453,7 @@ Deno.serve(async (req: Request) => {
       },
     });
   } catch (err: any) {
+    await stopWriting();
     const status = err.message?.includes('Unauthorized') || err.message?.includes('JWT') ? 401 : 500;
     // FM-2026-05-22-01: only leak the message on auth-classified statuses.
     if (status === 401) return json(req, { error: err.message }, status);

@@ -7,6 +7,7 @@ import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
 import DraftText from '../components/DraftText';
 import ShareLinksDialog from '../components/ShareLinksDialog';
+import { draftSaver, type SaveState } from '../lib/draftSaver';
 import { isPast, localDay, showDay } from '../lib/day';
 import { plainDraft } from '../lib/draftText';
 import { friendlyError } from '../lib/friendlyErrors';
@@ -21,6 +22,12 @@ const GRANT_TASKS_URL = `${SUPABASE_URL}/functions/v1/grant-tasks`;
 const COMPLIANCE_URL = `${SUPABASE_URL}/functions/v1/compliance`;
 const AI_DRAFT_URL = `${SUPABASE_URL}/functions/v1/ai-draft`;
 const FETCH_DEADLINE_URL = `${SUPABASE_URL}/functions/v1/fetch-grant-deadline`;
+
+// What reading a grant's saved draft came to; 'written' when a new one arrived while it was waited for
+type SavedDraft = 'none' | 'saved' | 'written';
+// The longest a draft takes to write
+const WRITING_MS = 180_000;
+const UNVERIFIED_NOTE = 'Web research found too little, so statistics are from AI knowledge. Verify them with primary sources.';
 
 interface PeerOrg {
   name: string;
@@ -233,6 +240,19 @@ export default function ProjectWorkspace() {
   const [aiDraftNotes, setAiDraftNotes] = useState<string[]>([]);
   // The latest draft request; one for a grant no longer shown is dropped
   const draftRequest = useRef(0);
+  // The open grant's saved draft being read, and what came of it
+  const savedDraft = useRef<Promise<SavedDraft> | null>(null);
+  // When the open grant's saved draft was written, if it has been read
+  const writtenAt = useRef<string | undefined>(undefined);
+  // Grants whose draft this page has asked for and not had yet
+  const generating = useRef(new Set<string>());
+  // Grants removed since the page opened: nothing of theirs can be saved
+  const removedGrants = useRef(new Set<string>());
+  // For drafts the server couldn't save: whether their statistics are unverified, to save with them
+  const unsavedDrafts = useRef(new Map<string, boolean>());
+  const [draftSaveState, setDraftSaveState] = useState<SaveState>('saved');
+  // Asked before a new draft takes the place of the one shown
+  const [confirmingRedraft, setConfirmingRedraft] = useState(false);
 
   // Reference documents for AI draft
   const [refDocs, setRefDocs] = useState<{ id: string; title: string; file_name: string | null; source_type: string; created_at: string; storage_path: string | null }[]>([]);
@@ -608,7 +628,9 @@ export default function ProjectWorkspace() {
   const handleDeleteGrant = async (grantId: string) => {
     try {
       const headers = await getEdgeFunctionHeaders();
-      await fetch(`${TRACKED_GRANTS_URL}?grant_id=${grantId}`, { method: 'DELETE', headers });
+      const res = await fetch(`${TRACKED_GRANTS_URL}?grant_id=${grantId}`, { method: 'DELETE', headers });
+      // Its draft went with it, and edits to it can't save any more
+      if (res.ok) { removedGrants.current.add(grantId); saver.discard(grantId); }
       setTrackedGrants(prev => prev.filter(g => g.id !== grantId));
       if (selectedGrant?.id === grantId) { setSelectedGrant(null); closeDrawer(); }
     } catch (err) {
@@ -682,8 +704,12 @@ export default function ProjectWorkspace() {
       setAiDraftEditable(false);
       setAiDraftError('');
       setAiDraftNotes([]);
+      setConfirmingRedraft(false);
       setRefDocs([]);
+      savedDraft.current = null;
+      writtenAt.current = undefined;
     }
+    if (isOwner) loadSavedDraft(grant.id).catch(err => console.error('Error loading saved draft:', err));
     setDeadlineFetchNote(null);
     // Load tasks
     try {
@@ -839,8 +865,97 @@ export default function ProjectWorkspace() {
     await persistDeliverables(comp.id, next);
   };
 
-  // AI Draft generation
-  const handleGenerateDraft = async (grant?: TrackedGrant) => {
+  // Edits to a draft save as they are typed
+  const [saver] = useState(() => draftSaver(
+    async (grantId, text) => {
+      const row = unsavedDrafts.current.has(grantId)
+        ? { content: text, unverified_statistics: unsavedDrafts.current.get(grantId) }
+        : { content: text };
+      const { data, error } = await supabase
+        .from('tracked_grant_drafts')
+        .update(row)
+        .eq('tracked_grant_id', grantId)
+        .select('tracked_grant_id');
+      if (error) throw error;
+      if (data.length > 0) { unsavedDrafts.current.delete(grantId); return; }
+      // Its first draft, which the server couldn't save
+      const { error: insertError } = await supabase
+        .from('tracked_grant_drafts')
+        .insert({ tracked_grant_id: grantId, user_id: (await supabase.auth.getUser()).data.user?.id, ...row });
+      if (insertError) throw insertError;
+      unsavedDrafts.current.delete(grantId);
+    },
+    (grantId, state) => { if (openGrantId.current === grantId) setDraftSaveState(state); },
+  ));
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') saver.flush(); };
+    const onLeave = (e: BeforeUnloadEvent) => { if (saver.hasUnsaved()) { saver.flush(); e.preventDefault(); } };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('beforeunload', onLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('beforeunload', onLeave);
+      savedDraft.current = null;
+      draftRequest.current++;
+      saver.flush();
+    };
+  }, [saver]);
+
+  // Shows the open grant's saved draft, once any being written is done. Read once, unless that failed.
+  // `before` is for a caller that asked for a new one: when the draft it had was written, 'none' or 'unknown'.
+  const loadSavedDraft = (grantId: string, before?: string): Promise<SavedDraft> => {
+    if (savedDraft.current) return savedDraft.current;
+    let loading: Promise<SavedDraft> | null = null;
+    const current = () => savedDraft.current === loading;
+    loading = (async () => {
+      // Edits made just before the grant was closed come first
+      await saver.flush();
+      const giveUp = Date.now() + WRITING_MS;
+      let waited = false;
+      let known = before;
+      let failedReads = 0;
+      for (;;) {
+        // Read before the row is, so a draft that arrives in between is waited for once more
+        const asked = generating.current.has(grantId);
+        const { data, error } = await supabase
+          .from('tracked_grant_drafts')
+          .select('content, unverified_statistics, created_at, being_written')
+          .eq('tracked_grant_id', grantId)
+          .maybeSingle();
+        if (!current()) return 'none';
+        // A lost connection may come back while the draft is still being written
+        failedReads = error ? failedReads + 1 : 0;
+        const retry = failedReads > 0 && failedReads < 5 && (waited || before !== undefined);
+        if ((asked || data?.being_written || retry) && Date.now() < giveUp) {
+          known ??= data?.created_at;
+          waited = true;
+          setAiDraftLoading(true);
+          await new Promise(resolve => setTimeout(resolve, 3000));
+          if (!current()) return 'none';
+          continue;
+        }
+        if (waited) setAiDraftLoading(false);
+        // Text that wouldn't save is newer than what the database has
+        const unsaved = saver.unsavedText(grantId);
+        if (error && unsaved === undefined) throw error;
+        const content = unsaved ?? data?.content;
+        if (!content?.trim()) return 'none';
+        if (data) writtenAt.current = data.created_at;
+        setAiDraft(content);
+        setAiDraftNotes(unsavedDrafts.current.get(grantId) ?? data?.unverified_statistics ? [UNVERIFIED_NOTE] : []);
+        setDraftSaveState(unsaved === undefined ? 'saved' : 'failed');
+        if ((!waited && before === undefined) || !data || known === 'unknown' || known === data.created_at) return 'saved';
+        savedDraft.current = Promise.resolve('saved');
+        return 'written';
+      }
+    })();
+    savedDraft.current = loading;
+    loading.catch(() => { if (current()) savedDraft.current = null; });
+    return loading;
+  };
+
+  // AI Draft generation. A draft the grant already has is only replaced when that is asked for.
+  const handleGenerateDraft = async (grant?: TrackedGrant, replace = false) => {
     const target = grant || selectedGrant;
     if (!target) return;
     const writing = aiDraftLoading && openGrantId.current === target.id;
@@ -849,11 +964,29 @@ export default function ProjectWorkspace() {
     setDrawerSection('draft');
     if (writing) return;
     const request = ++draftRequest.current;
-    setAiDraftLoading(true);
-    setAiDraft('');
-    setAiDraftEditable(false);
+    setConfirmingRedraft(false);
     setAiDraftError('');
-    setAiDraftNotes([]);
+    setAiDraftLoading(true);
+    let kept: SavedDraft;
+    try {
+      kept = await loadSavedDraft(target.id);
+    } catch {
+      if (draftRequest.current !== request) return;
+      setAiDraftLoading(false);
+      setAiDraftError("We couldn't check for a saved draft, so no new one was started. Please try again.");
+      return;
+    }
+    if (draftRequest.current !== request) return;
+    // One that was being written has just arrived: that is the draft asked for
+    if (kept === 'written' || (kept === 'saved' && !replace)) {
+      setAiDraftLoading(false);
+      setConfirmingRedraft(kept === 'saved');
+      return;
+    }
+    setAiDraftLoading(true);
+    const before = kept === 'saved' ? writtenAt.current ?? 'unknown' : 'none';
+    generating.current.add(target.id);
+    await saver.flush();
     let data: any = null;
     let error = 'Draft generation failed. Please try again.';
     try {
@@ -872,17 +1005,36 @@ export default function ProjectWorkspace() {
       if (res.ok) data = body;
       else error = body?.error || error;
     } catch (err) { console.error('Error generating draft:', err); }
+    if (data?.draft) {
+      saver.discard(target.id);
+      unsavedDrafts.current.delete(target.id);
+      // One the server couldn't save is saved from here
+      if (!data.saved && !removedGrants.current.has(target.id)) {
+        unsavedDrafts.current.set(target.id, Boolean(data.unverified_statistics));
+        saver.edit(target.id, data.draft);
+      }
+    }
+    generating.current.delete(target.id);
     if (draftRequest.current !== request) return;
-    setAiDraftLoading(false);
     if (!data?.draft) {
-      setAiDraftError(error);
+      // The server may still be writing it, when only the connection was lost
+      savedDraft.current = null;
+      const after = await loadSavedDraft(target.id, before).catch(() => 'none');
+      if (draftRequest.current !== request) return;
+      setAiDraftLoading(false);
+      if (after !== 'written') setAiDraftError(error);
       return;
     }
+    setAiDraftLoading(false);
+    // Read again before this one is replaced
+    savedDraft.current = null;
     setAiDraft(data.draft);
+    setAiDraftEditable(false);
+    if (data.saved) setDraftSaveState('saved');
     const unused = data.reference_docs_unused || 0;
     setAiDraftNotes([
       unused > 0 && `${unused} reference document${unused !== 1 ? 's were' : ' was'} not used: up to 3 files are read, newest first, and scanned pages can't be read.`,
-      data.unverified_statistics && 'Web research found too little, so statistics are from AI knowledge. Verify them with primary sources.',
+      data.unverified_statistics && UNVERIFIED_NOTE,
     ].filter((note): note is string => Boolean(note)));
   };
 
@@ -2458,18 +2610,32 @@ export default function ProjectWorkspace() {
                       <p className="text-xs text-purple-300">{refDocs.length} reference document{refDocs.length !== 1 ? 's' : ''} to guide the AI's writing style (up to 3 files are read, newest first)</p>
                     </div>
                   )}
+                  {confirmingRedraft && !aiDraftLoading ? (
+                    <div role="group" aria-label="Replace the draft" className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm text-gray-200">Replace this draft and your edits to it?</p>
+                      <div className="flex items-center gap-4">
+                        <button autoFocus onClick={() => setConfirmingRedraft(false)} className="text-sm text-gray-300 hover:text-white min-h-6">Keep it</button>
+                        <button onClick={() => handleGenerateDraft(undefined, true)} className="text-sm text-purple-300 hover:text-purple-200 min-h-6">Write a new one</button>
+                      </div>
+                    </div>
+                  ) : (
                   <button onClick={() => handleGenerateDraft()} disabled={aiDraftLoading}
                     className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-60">
                     {aiDraftLoading ? <Loader size={14} className="animate-spin" /> : <Sparkles size={14} />}
                     <span>{aiDraftLoading ? 'Researching & generating...' : aiDraft ? 'Regenerate Draft' : 'Generate AI Draft Proposal'}</span>
                   </button>
+                  )}
                   {aiDraftError && <p role="alert" className="text-xs text-red-400">{aiDraftError}</p>}
-                  {aiDraft && (
+                  {aiDraft !== null && !aiDraftLoading && (
                     <div className="space-y-2">
                       <p className="text-xs text-amber-300">Details you didn't provide were filled in for you. Check the list at the end of the draft, then remove it before submitting.</p>
                       {aiDraftNotes.map(note => <p key={note} className="text-xs text-amber-300">{note}</p>)}
                       <div className="flex items-center justify-between">
-                        <p className="text-xs text-gray-400">Generated proposal</p>
+                        <p role="status" className={`text-xs ${draftSaveState === 'failed' ? 'text-red-400' : 'text-gray-400'}`}>
+                          {draftSaveState === 'saving' ? 'Saving…' : draftSaveState === 'saved' ? 'Saved with this grant' : (
+                            <>Not saved. Copy it before you leave, or <button onClick={() => { setDraftSaveState('saving'); saver.flush(); }} className="underline min-h-6">try again</button>.</>
+                          )}
+                        </p>
                         <div className="flex items-center gap-2">
                           <button onClick={() => setAiDraftEditable(!aiDraftEditable)}
                             className="text-xs text-blue-400 hover:text-blue-300">
@@ -2485,7 +2651,7 @@ export default function ProjectWorkspace() {
                         <textarea
                           aria-label="AI draft"
                           value={aiDraft}
-                          onChange={e => setAiDraft(e.target.value)}
+                          onChange={e => { setAiDraft(e.target.value); if (selectedGrant) saver.edit(selectedGrant.id, e.target.value); }}
                           className="w-full bg-[#0d1117] border border-blue-500/30 rounded-lg p-3 text-sm text-gray-200 focus:outline-hidden focus:border-blue-500 min-h-[300px] resize-y"
                         />
                       ) : (

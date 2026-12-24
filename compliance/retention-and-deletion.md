@@ -12,7 +12,7 @@ last-reviewed: 2026-05-04
 |---|---|---|
 | `user_profiles` | While account active; 24 months after account deletion | DSR webhook → SQL cascade delete |
 | `projects`, `tracked_grants` | While account active | Cascade-on-user-delete |
-| `grant_drafts` (`ai-draft` outputs) | 12 months after last edit | `purge_expired_grant_drafts()` via pg_cron (`purge-grant-drafts`, daily 10:20 UTC) |
+| `grant_drafts` (AI Grant Writer) and `tracked_grant_drafts` (`ai-draft` outputs, also deleted with their grant) | 12 months after last edit | `purge_expired_grant_drafts()` via pg_cron (`purge-grant-drafts`, daily 10:20 UTC) |
 | `search_signal_events` | 24 months (offline-tuning corpus) | `purge_expired_search_signal_events()` via pg_cron (`purge-search-signal-events`, daily 10:25 UTC) |
 | `access_log` (share-link views) | 12 months | `purge_expired_access_log()` via pg_cron (`purge-access-log`, daily 10:15 UTC) |
 | `organization_requests` ("request a missing organization") | `requester_email` cleared 30 days after the request is processed; a request still unprocessed after 30 days is closed (`failed`) and its email cleared; rows deleted after 180 days | `purge_expired_organization_requests()` via pg_cron (`purge-organization-requests`, daily 10:35 UTC) |
