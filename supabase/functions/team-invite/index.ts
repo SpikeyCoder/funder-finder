@@ -8,7 +8,8 @@
 
 import { adminClient, authFromRequest, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders } from "../_shared/cors.ts";
-import { escapeHtml, isEmailAddress, subjectLine } from "../_shared/email_text.ts";
+import { emailLayout } from "../_shared/email_layout.ts";
+import { isEmailAddress, subjectLine } from "../_shared/email_text.ts";
 import { actorEmail, notify } from "../_shared/notify.ts";
 
 const MAILGUN_API_KEY = Deno.env.get('MAILGUN_API_KEY') || '';
@@ -73,13 +74,16 @@ async function emailInvitation(to: string, inviter: string, role: string, token:
   form.append('to', to);
   form.append('subject', subjectLine(`${inviter} invited you to their FunderMatch team`));
   form.append('o:tracking', 'no');
-  form.append('html', `
-    <h2>Join a team on FunderMatch</h2>
-    <p>${escapeHtml(inviter)} invited you to work on grants together, as ${ROLES[role]}.</p>
-    <p><a href="${link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">See the invitation</a></p>
-    <p>Sign in with this email address to accept. If you don't have an account yet, create one with this address, then open this link again.</p>
-    <p style="color:#6b7280;font-size:12px;">The invitation is open for 7 days. If you don't know this person, ignore this email and nothing happens.</p>
-  `);
+  form.append('html', emailLayout({
+    label: 'Team invitation',
+    title: 'Join a team on FunderMatch',
+    text: [
+      `${inviter} invited you to work on grants together, as ${ROLES[role]}.`,
+      "Sign in with this email address to accept. If you don't have an account yet, create one with this address, then open this link again.",
+    ],
+    button: { text: 'See the invitation', link },
+    footer: "The invitation is open for 7 days. If you don't know this person, ignore this email and nothing happens.",
+  }));
   const response = await fetch(`https://api.mailgun.net/v3/${MAILGUN_DOMAIN}/messages`, {
     method: 'POST',
     headers: { Authorization: 'Basic ' + btoa('api:' + MAILGUN_API_KEY) },

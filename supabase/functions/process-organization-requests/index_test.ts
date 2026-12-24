@@ -7,6 +7,7 @@ import {
   notificationFor,
   pickExactMatch,
   type QueueRow,
+  requestEmail,
   reviewCardFor,
   reviewReason,
 } from "./index.ts";
@@ -58,6 +59,16 @@ Deno.test("notificationFor links to the right page and acknowledges a review", (
     "We're reviewing your organization request",
   );
   assertEquals(notificationFor(row, { status: "not_found" })?.subject, "We couldn't find the organization you requested");
+});
+
+Deno.test("a request's email says the same as its text, with the page behind a button", () => {
+  const added = notificationFor(row, { status: "added", id: "uuid-1", org: org("A & B") })!;
+  const html = requestEmail(added.subject, added.text);
+  assertEquals(html.includes("A &amp; B is on FunderMatch</h1>"), true);
+  assertEquals(html.includes('href="https://fundermatch.org/recipient/uuid-1"'), true);
+  assertEquals(html.includes("now available on FunderMatch.</p>"), true);
+  const missing = notificationFor(row, { status: "not_found" })!;
+  assertEquals(requestEmail(missing.subject, missing.text).includes('href="https://fundermatch.org/search"'), true);
 });
 
 Deno.test("notificationFor never quotes the visitor's text (unconfirmed recipient)", () => {

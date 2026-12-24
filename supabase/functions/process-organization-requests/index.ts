@@ -36,6 +36,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { einVariants, padEin } from "../_shared/ein.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
+import { emailLayout } from "../_shared/email_layout.ts";
 import { createTrelloCard } from "../_shared/trello.ts";
 import { rest, restConfigured, restJson } from "../_shared/rest.ts";
 
@@ -255,10 +256,6 @@ async function addOrList(detail: IrsDetail, checkExisting: boolean): Promise<Out
 
 // ── Email ───────────────────────────────────────────────────────────────────
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
 // Never quotes the visitor's own text (see the header): the recipient address
 // is unconfirmed. Organization names come from IRS data or our own tables.
 export function notificationFor(row: QueueRow, outcome: Outcome): { subject: string; text: string } | null {
@@ -313,6 +310,19 @@ export const FAILURE_NOTICE = {
     "side. Please request it again at https://fundermatch.org/search.",
 };
 
+/** The same message as `text`, with its link as a button. */
+export function requestEmail(subject: string, text: string): string {
+  const link = text.match(/https:\/\/fundermatch\.org\/[\w/-]*/)?.[0] ?? "https://fundermatch.org/search";
+  return emailLayout({
+    label: "Your organization request",
+    title: subject,
+    // What follows a blank line is the page's name and address, which the title and button give
+    text: [text.split("\n\n")[0].replace(/:$/, ".")],
+    button: { text: link.endsWith("/search") ? "Search FunderMatch" : "View organization", link },
+    footer: "You're getting this because someone gave this address when asking us to add an organization.",
+  });
+}
+
 async function sendEmail(to: string, subject: string, text: string): Promise<boolean> {
   if (!RESEND_API_KEY) return false;
   const res = await fetch("https://api.resend.com/emails", {
@@ -324,7 +334,7 @@ async function sendEmail(to: string, subject: string, text: string): Promise<boo
       to: [to],
       subject,
       text,
-      html: `<p>${escapeHtml(text).replace(/\n/g, "<br>")}</p>`,
+      html: requestEmail(subject, text),
     }),
   });
   if (!res.ok) console.error("Resend error:", res.status, await res.text());
