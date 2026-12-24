@@ -502,13 +502,13 @@ function UserSettingsContent() {
               <button
                 key={tab.key}
                 onClick={() => { setActiveTab(tab.key); setError(''); setSuccess(false); }}
-                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-md transition-colors ${
+                className={`flex-auto min-w-0 flex items-center justify-center gap-2 px-1 sm:px-4 py-2.5 text-xs sm:text-sm font-medium rounded-md transition-colors ${
                   activeTab === tab.key
                     ? 'bg-[#0d1117] text-white'
                     : 'text-gray-400 hover:text-white hover:bg-white/4'
                 }`}
               >
-                <tab.icon size={16} />
+                <tab.icon size={16} className="hidden sm:block shrink-0" />
                 {tab.label}
               </button>
             ))}

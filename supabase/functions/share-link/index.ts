@@ -93,12 +93,19 @@ Deno.serve(async (req: Request) => {
 
   try {
     if (req.method === 'GET') {
-      const { data: links } = await supabase
+      // The links that still open, for one project when asked
+      let query = supabase
         .from('shareable_links')
-        .select('*, projects(name)')
+        .select('id, project_id, token, scope, expires_at, view_count, created_at')
         .eq('created_by', userId)
+        .eq('is_active', true)
+        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
         .order('created_at', { ascending: false });
-      return json(req, links || []);
+      const projectId = url.searchParams.get('project_id');
+      if (projectId) query = query.eq('project_id', projectId);
+      const { data: links, error } = await query;
+      if (error) throw error;
+      return json(req, links);
     }
 
     if (req.method === 'POST') {
@@ -128,7 +135,14 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'DELETE') {
       const linkId = url.searchParams.get('id');
       if (!linkId) return json(req, { error: 'id required' }, 400);
-      await supabase.from('shareable_links').update({ is_active: false }).eq('id', linkId).eq('created_by', userId);
+      const { data: turnedOff, error } = await supabase
+        .from('shareable_links')
+        .update({ is_active: false })
+        .eq('id', linkId)
+        .eq('created_by', userId)
+        .select('id');
+      if (error) throw error;
+      if (turnedOff.length === 0) return json(req, { error: 'Link not found' }, 404);
       return json(req, { success: true });
     }
 
