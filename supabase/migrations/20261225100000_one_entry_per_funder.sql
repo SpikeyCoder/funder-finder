@@ -6,6 +6,7 @@
 -- Removes the short entries for good. Apply once, away from the daily grant
 -- sync (09:00 UTC). Everything here succeeds together or not at all.
 
+BEGIN;
 SET LOCAL statement_timeout = '20min';
 LOCK TABLE public.funders IN SHARE ROW EXCLUSIVE MODE;
 
@@ -216,3 +217,5 @@ REFRESH MATERIALIZED VIEW public.mv_funder_search_index;
 -- 8. Refuse short ids from now on, also from a tab opened before this ran
 ALTER TABLE public.saved_funders ADD CONSTRAINT saved_funders_funder_id_nine_digits CHECK (funder_id !~ '^[0-9]{1,8}$');
 ALTER TABLE public.funders ADD CONSTRAINT funders_id_nine_digits CHECK (id !~ '^[0-9]{1,8}$');
+
+COMMIT;
