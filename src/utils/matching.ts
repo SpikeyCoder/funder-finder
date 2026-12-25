@@ -64,7 +64,7 @@ export async function suggestPeers(
   locationServed?: string,
   budgetBand: BudgetBand = 'prefer_not_to_say',
 ): Promise<SuggestPeersResponse> {
-  const headers = await getEdgeFunctionHeaders('application/json', { useAnonOnly: true });
+  const headers = await getEdgeFunctionHeaders();
   const res = await fetch(SUGGEST_PEERS_URL, {
     method: 'POST',
     headers,

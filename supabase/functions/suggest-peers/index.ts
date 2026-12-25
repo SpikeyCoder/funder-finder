@@ -11,7 +11,8 @@
  *   semantically related search terms from the mission description.
  *   This catches peers whose grant descriptions use different wording
  *   for similar work (e.g., "youth mentoring" instead of "STEM education").
- * - Falls back to rule-based extraction if LLM is unavailable
+ * - Falls back to rule-based extraction if LLM is unavailable, or the
+ *   caller has had their AI for the day (ai_allowance.ts)
  * - Increased result limit to 10 peers (from 8)
  * - Multi-word phrase support: LLM can return 2-word phrases for precise matching
  * - Better scoring: LLM keywords weighted higher (15pts) vs fallback (10pts)
@@ -21,6 +22,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
 import { ipRateLimit } from '../_shared/rate_limit.ts';
+import { forPrompt, mayUseAI } from './ai_allowance.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -66,6 +68,7 @@ const STOP_WORDS = new Set([
  * for similar organizations.
  */
 async function expandKeywordsWithLLM(
+  req: Request,
   mission: string,
   locationServed: string,
   budgetBand: string,
@@ -74,13 +77,17 @@ async function expandKeywordsWithLLM(
     console.log('[suggest-peers] No ANTHROPIC_API_KEY, falling back to rule-based extraction');
     return { terms: extractMissionKeywords(mission), usedLLM: false };
   }
+  if (!await mayUseAI(req)) {
+    console.log('[suggest-peers] No AI for this request, falling back to rule-based extraction');
+    return { terms: extractMissionKeywords(mission), usedLLM: false };
+  }
 
   try {
     const prompt = `You are a nonprofit grant database search expert. I need to find PEER ORGANIZATIONS — nonprofits doing similar work — by searching a database of foundation grant purpose descriptions.
 
-NONPROFIT MISSION: "${mission}"
-${locationServed ? `LOCATION: ${locationServed}` : ''}
-${budgetBand && budgetBand !== 'prefer_not_to_say' ? `BUDGET: ${budgetBand}` : ''}
+NONPROFIT MISSION: "${forPrompt('mission', mission)}"
+${locationServed ? `LOCATION: ${forPrompt('locationServed', locationServed)}` : ''}
+${budgetBand && budgetBand !== 'prefer_not_to_say' ? `BUDGET: ${forPrompt('budgetBand', budgetBand)}` : ''}
 
 Your task: generate 15-18 search terms that would appear in foundation grant PURPOSE TEXT for organizations doing SIMILAR work. These terms will be used as substring searches (SQL ilike '%term%') on grant purpose descriptions.
 
@@ -274,6 +281,8 @@ interface PeerData {
   keywordWeightSum: number;
   cityMatch: boolean;
   displayName: string;
+  granteeCity: string;
+  granteeState: string;
 }
 
 const GENERALIST_PATTERNS = [
@@ -346,7 +355,7 @@ Deno.serve(async (req: Request) => {
 
     // Step 1: Use LLM to expand mission into semantically related search terms
     const { terms: searchTerms, usedLLM } = await expandKeywordsWithLLM(
-      mission, locationServed, budgetBand,
+      req, mission, locationServed, budgetBand,
     );
 
     const llmTime = Date.now() - startTime;
@@ -430,7 +439,7 @@ Deno.serve(async (req: Request) => {
 
     // Run queries in batches of 3 (LLM terms are more targeted, less DB load per query)
     const BATCH_SIZE = 3;
-    const results: Array<{ keyword: string; rows: Array<{ grantee_name: string; grantee_city: string }>; rowCount: number; error: string | null }> = [];
+    const results: Array<{ keyword: string; rows: Array<{ grantee_name: string; grantee_city: string; grantee_state: string }>; rowCount: number; error: string | null }> = [];
 
     for (let i = 0; i < preparedTerms.length; i += BATCH_SIZE) {
       const batch = preparedTerms.slice(i, i + BATCH_SIZE);

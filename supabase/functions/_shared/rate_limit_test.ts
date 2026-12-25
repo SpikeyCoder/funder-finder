@@ -1,6 +1,6 @@
 // Run: deno test --allow-env supabase/functions/_shared/rate_limit_test.ts
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { ipRateLimit } from "./rate_limit.ts";
+import { ipRateLimit, withinDailyAllowance } from "./rate_limit.ts";
 
 Deno.env.set("SUPABASE_URL", "http://db.test");
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "service-test");
@@ -67,5 +67,42 @@ Deno.test("a limiter error still fails open", async () => {
     assertEquals((await ipRateLimit(req(), { timeoutMs: 1_000 })).allow, true);
   } finally {
     f.restore();
+  }
+});
+
+Deno.test("a daily allowance is counted over a day, under the key it is given", async () => {
+  const f = stubFetch(true);
+  try {
+    assertEquals(await withinDailyAllowance("thing:signed-out", 5), true);
+    assertEquals(JSON.parse(f.calls[0].body as string), {
+      p_key: "thing:signed-out", p_limit: 5, p_window_seconds: 86_400,
+    });
+  } finally {
+    f.restore();
+  }
+});
+
+for (const [when, body, status] of [
+  ["used up", false, 200],
+  ["not answered properly", { message: "boom" }, 500],
+  ["not a yes", null, 200],
+] as const) {
+  Deno.test(`a daily allowance that is ${when} is a no`, async () => {
+    const f = stubFetch(body, 0, status);
+    try {
+      assertEquals(await withinDailyAllowance("thing", 5), false);
+    } finally {
+      f.restore();
+    }
+  });
+}
+
+Deno.test("a daily allowance that can't be reached is a no", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = () => Promise.reject(new TypeError("network"));
+  try {
+    assertEquals(await withinDailyAllowance("thing", 5), false);
+  } finally {
+    globalThis.fetch = real;
   }
 });
