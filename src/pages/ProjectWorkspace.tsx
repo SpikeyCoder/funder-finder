@@ -19,6 +19,8 @@ import { NTEE_CATEGORIES, nteeLabel } from '../lib/nteeCategories';
 import { lastUpdate, searchesOnOpening, updateMatches } from '../lib/updateMatches';
 
 const SUGGEST_PEERS_URL = `${SUPABASE_URL}/functions/v1/suggest-peers`;
+/** Rows the tracker table draws before Show more; thousands at once would slow the page. */
+const GRANTS_AT_ONCE = 500;
 const TRACKED_GRANTS_URL = `${SUPABASE_URL}/functions/v1/tracked-grants`;
 const PIPELINE_STATUSES_URL = `${SUPABASE_URL}/functions/v1/pipeline-statuses`;
 const GRANT_TASKS_URL = `${SUPABASE_URL}/functions/v1/grant-tasks`;
@@ -109,6 +111,7 @@ export default function ProjectWorkspace() {
   // Audit (2026-05-30) graded DSC-006 PARTIAL because deadline range
   // filtering was not present on the discovery / tracked-grants surface
   // inside a project (only on the cross-project Portfolio view).
+  const [grantsShown, setGrantsShown] = useState(GRANTS_AT_ONCE);
   const [trackerDeadlineFrom, setTrackerDeadlineFrom] = useState<string>('');
   const [trackerDeadlineTo, setTrackerDeadlineTo] = useState<string>('');
   const [trackerStatusFilter, setTrackerStatusFilter] = useState<string>('all');
@@ -1074,18 +1077,19 @@ export default function ProjectWorkspace() {
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(`${TRACKED_GRANTS_URL}?project_id=${id}&export=true`, { headers });
-      if (res.ok) {
-        const csv = await res.text();
-        const blob = new Blob([csv], { type: 'text/csv' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${project?.name || 'grants'}_export.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
-      }
+      if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+      const csv = await res.text();
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${project?.name || 'grants'}_export.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setError(null);
     } catch (err) {
       console.error('Export error:', err);
+      setError("The grants couldn't be exported. Please try again.");
     }
   };
 
@@ -1337,7 +1341,7 @@ export default function ProjectWorkspace() {
                   </button>
                 )}
                 <span className="text-sm text-gray-400 ml-auto">
-                  {trackedGrants.length} grant{trackedGrants.length !== 1 ? 's' : ''} tracked
+                  {trackedGrants.length.toLocaleString('en-US')} grant{trackedGrants.length !== 1 ? 's' : ''} tracked
                 </span>
               </div>
 
@@ -1432,7 +1436,7 @@ export default function ProjectWorkspace() {
                             </td>
                           </tr>
                         )}
-                        {filteredTrackedGrants.map(grant => {
+                        {filteredTrackedGrants.slice(0, grantsShown).map(grant => {
                           const statusInfo = grant.pipeline_statuses || getStatusById(grant.status_id);
                           const isOverdue = grant.deadline && isPast(grant.deadline) && !statusInfo?.is_terminal;
                           return (
@@ -1499,6 +1503,12 @@ export default function ProjectWorkspace() {
                       </tbody>
                     </table>
                   </ScrollRegion>
+                  {filteredTrackedGrants.length > grantsShown && (
+                    <div className="flex items-center justify-center gap-3 p-3 border-t border-[#30363d] text-sm text-gray-400">
+                      Showing {grantsShown.toLocaleString('en-US')} of {filteredTrackedGrants.length.toLocaleString('en-US')}
+                      <button onClick={() => setGrantsShown(n => n + GRANTS_AT_ONCE)} className="text-blue-400 hover:underline min-h-6">Show more</button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

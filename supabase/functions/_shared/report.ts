@@ -1,6 +1,8 @@
 // What a report covers and its totals. reports-portfolio shows it and
 // generate-report exports it, so the file always matches the page.
 
+import { cell } from "./csv.ts";
+
 export interface ReportFilters {
   /** Only grants added since the start of this calendar period (UTC). */
   period: "all" | "year" | "quarter" | "month";
@@ -119,10 +121,6 @@ export function summarise(grants: ReportGrant[]) {
       })),
   };
 }
-
-/** Quoted, and with a leading apostrophe where a spreadsheet would run it as a formula. */
-const cell = (text: string | null | undefined) =>
-  `"${(text ?? "").replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
 
 export function toCsv(grants: ReportGrant[]): string {
   const rows = grants.map((g) =>
