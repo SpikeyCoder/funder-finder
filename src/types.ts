@@ -289,6 +289,8 @@ export interface PortfolioGrant {
   status_color: string;
   amount: number | null;
   deadline: string | null;
+  notes: string | null;
+  grant_url: string | null;
   source: string;
   added_at: string;
   updated_at: string;

@@ -8,6 +8,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 
+import { allRows } from "../_shared/all_rows.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
 import { isEmailAddress } from "../_shared/email_text.ts";
@@ -94,13 +95,13 @@ async function scheduleDeadlineReminders(supabase: any): Promise<number> {
     if (!userData?.user?.email) continue;
     const email = userData.user.email;
 
-    const { data: grants } = await supabase
+    const { data: grants, error } = await allRows(supabase
       .from('tracked_grants')
       .select('id, funder_name, grant_title, deadline, project_id, pipeline_statuses(name, is_terminal)')
       .eq('user_id', pref.user_id)
-      .not('deadline', 'is', null);
+      .not('deadline', 'is', null));
 
-    if (!grants) continue;
+    if (error) { sanitiseError(error); continue; }
 
     for (const grant of grants) {
       if ((grant as any).pipeline_statuses?.is_terminal) continue;
@@ -161,14 +162,14 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
     if (!userData?.user?.email) continue;
     const email = userData.user.email;
 
-    const { data: tasks } = await supabase
+    const { data: tasks, error } = await allRows(supabase
       .from('tasks')
       .select('id, title, due_date, tracked_grant_id, project_id, tracked_grants(funder_name)')
       .or(`user_id.eq.${pref.user_id},assignee_user_id.eq.${pref.user_id}`)
       .neq('status', 'done')
-      .not('due_date', 'is', null);
+      .not('due_date', 'is', null));
 
-    if (!tasks) continue;
+    if (error) { sanitiseError(error); continue; }
 
     for (const task of tasks) {
       const dueDate = new Date(task.due_date);
@@ -216,14 +217,14 @@ async function scheduleExternalAssigneeReminders(supabase: any): Promise<number>
   let scheduled = 0;
   const today = new Date();
 
-  const { data: tasks } = await supabase
+  const { data: tasks, error } = await allRows(supabase
     .from('tasks')
     .select('id, user_id, due_date, assignee_email, project_id')
     .neq('status', 'done')
     .not('due_date', 'is', null)
-    .not('assignee_email', 'is', null);
+    .not('assignee_email', 'is', null));
 
-  if (!tasks) return 0;
+  if (error) { sanitiseError(error); return 0; }
 
   for (const task of tasks) {
     if (!isEmailAddress(task.assignee_email)) continue;
@@ -289,13 +290,13 @@ async function detectDeadlineChanges(supabase: any): Promise<number> {
   let detected = 0;
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
-  const { data: grants } = await supabase
+  const { data: grants, error } = await allRows(supabase
     .from('tracked_grants')
     .select('id, user_id, funder_name, grant_title, deadline, project_id, previous_deadline, updated_at')
     .not('deadline', 'is', null)
-    .gt('updated_at', sevenDaysAgo);
+    .gt('updated_at', sevenDaysAgo));
 
-  if (!grants) return 0;
+  if (error) { sanitiseError(error); return 0; }
 
   for (const grant of grants) {
     if (!grant.previous_deadline || grant.previous_deadline === grant.deadline) continue;

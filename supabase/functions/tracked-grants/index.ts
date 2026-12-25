@@ -3,13 +3,13 @@
 // service-role client filtered by user_id. Replaces the supabase.auth.getUser()
 // flow that was unreliable in the Edge runtime.
 
+import { allRows, newestFirst } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cell } from "../_shared/csv.ts";
 import { sanitiseError } from "../_shared/errors.ts";
 import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
-import { allRows, PAGE } from "./all_rows.ts";
 import { importRows, type NewGrant } from "./import_rows.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
@@ -209,10 +209,9 @@ Deno.serve(async (req: Request) => {
       if (deadlineFrom) query = query.gte('deadline', deadlineFrom);
       if (deadlineTo) query = query.lte('deadline', deadlineTo);
 
-      const byId = query.order('id').limit(PAGE);
-      const { data: grants, error } = await allRows((after) => after ? byId.gt('id', after) : byId);
+      const { data: grants, error } = await allRows(query);
       if (error) return errorResponse(req, sanitiseError(error), 500, { stage });
-      grants.sort((a: any, b: any) => Date.parse(b.added_at) - Date.parse(a.added_at));
+      grants.sort(newestFirst('added_at'));
 
       if (isExport) {
         const csvHeader = 'Funder Name,Grant Title,Status,Amount,Deadline,Notes,URL,Source,Added,Updated';

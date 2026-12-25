@@ -83,7 +83,11 @@ export function summarise(grants: ReportGrant[]) {
 
   const groups = <K>(keyOf: (g: ReportGrant) => K) => {
     const map = new Map<K, ReportGrant[]>();
-    for (const g of grants) map.set(keyOf(g), [...(map.get(keyOf(g)) ?? []), g]);
+    for (const g of grants) {
+      const group = map.get(keyOf(g));
+      if (group) group.push(g);
+      else map.set(keyOf(g), [g]);
+    }
     return [...map.values()];
   };
 

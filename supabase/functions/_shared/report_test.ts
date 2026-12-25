@@ -94,14 +94,17 @@ Deno.test("the report is the caller's own, filtered, with every filter still off
   assertEquals(data.compliance, { total: 1, compliant: 1, upcoming: 0, overdue: 0 });
   assertEquals(data.filters.projects, [{ id: "a", name: "Project a" }, { id: "b", name: "Project b" }]);
   assertEquals(data.filters.statuses.map((s: { slug: string }) => s.slug), ["researching", "under_review", "awarded", "declined"]);
-  assertEquals(JSON.parse((await call(report, "http://fn.test/")).body).compliance.total, 2);
+  const every = JSON.parse((await call(report, "http://fn.test/")).body);
+  assertEquals(every.compliance.total, 2);
+  // The project with the oldest grant first, not the newest
+  const { byProject } = JSON.parse((await call(report, "http://fn.test/?statuses=awarded,researching")).body);
+  assertEquals(byProject.map((p: { id: string }) => p.id), ["b", "a"]);
 });
 
 Deno.test("the export holds the same grants, and a failed query is an error rather than an empty file", async () => {
   const init = { method: "POST", body: JSON.stringify({ format: "csv", project_ids: "a", statuses: "awarded" }) };
   const { body, query } = await call(exportReport, "http://fn.test/", init);
   assertEquals(query.get("user_id"), "eq.me");
-  assertEquals(query.get("order"), "added_at.desc");
   assertEquals(body.split("\n").length, 2);
   assertEquals((await call(exportReport, "http://fn.test/", init, 400)).status, 500);
   assertEquals((await call(report, "http://fn.test/", {}, 400)).status, 500);

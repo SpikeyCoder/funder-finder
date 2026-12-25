@@ -5,6 +5,7 @@
 // unreliable in the Edge runtime.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { allRows } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { sanitiseError } from "../_shared/errors.ts";
@@ -93,7 +94,13 @@ Deno.serve(async (req: Request) => {
       grantsQuery = grantsQuery.eq('project_id', feed.project_id);
     }
 
-    const { data: grants } = await grantsQuery;
+    // A calendar app keeps the events it has when a refresh fails
+    const failed = (error: unknown) => {
+      sanitiseError(error);
+      return new Response('Calendar unavailable', { status: 503, headers: CORS_HEADERS(req) });
+    };
+    const { data: grants, error: grantsError } = await allRows(grantsQuery);
+    if (grantsError) return failed(grantsError);
 
     // Get project name for calendar title
     let calName = 'FunderMatch Deadlines';
@@ -114,7 +121,7 @@ Deno.serve(async (req: Request) => {
     // Build .ics content
     const events: string[] = [];
 
-    for (const g of grants || []) {
+    for (const g of grants) {
       const pipelineStatus = (g as any).pipeline_statuses;
       const status = pipelineStatus?.user_id === feed.user_id ? pipelineStatus.name : '';
       const summary = escapeIcs(`DEADLINE: ${g.funder_name}${g.grant_title ? ' - ' + g.grant_title : ''}`);
@@ -149,9 +156,10 @@ Deno.serve(async (req: Request) => {
         tasksQuery = tasksQuery.eq('project_id', feed.project_id);
       }
 
-      const { data: tasks } = await tasksQuery;
+      const { data: tasks, error: tasksError } = await allRows(tasksQuery);
+      if (tasksError) return failed(tasksError);
 
-      for (const t of tasks || []) {
+      for (const t of tasks) {
         const grantInfo = ownGrant(t);
         const summary = escapeIcs(`TASK: ${t.title}`);
         const description = escapeIcs(
@@ -187,7 +195,8 @@ Deno.serve(async (req: Request) => {
         complianceQuery = complianceQuery.eq('project_id', feed.project_id);
       }
 
-      const { data: requirements } = await complianceQuery;
+      const { data: requirements, error: requirementsError } = await allRows(complianceQuery);
+      if (requirementsError) return failed(requirementsError);
 
       const REQ_TYPE_LABELS: Record<string, string> = {
         narrative_report: 'Narrative report',
@@ -199,7 +208,7 @@ Deno.serve(async (req: Request) => {
         other: 'Report',
       };
 
-      for (const c of requirements || []) {
+      for (const c of requirements) {
         const grantInfo = ownGrant(c);
         const typeLabel = REQ_TYPE_LABELS[(c as any).type] || 'Report';
         const summary = escapeIcs(`REPORT DUE: ${c.title}`);
