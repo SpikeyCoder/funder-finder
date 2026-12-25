@@ -8,6 +8,7 @@ import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { sanitiseError } from "../_shared/errors.ts";
 import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
+import { importRows, type NewGrant } from "./import_rows.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -267,39 +268,28 @@ Deno.serve(async (req: Request) => {
         const defaultStatusId = (userStatuses as any[] | null)?.find((s) => s.slug === 'researching')?.id;
         if (!defaultStatusId) return errorResponse(req, 'Pipeline statuses not configured', 500);
 
-        const imported: any[] = [];
-        const errors: any[] = [];
-        for (let i = 0; i < body.rows.length; i++) {
-          const row = body.rows[i];
-          try {
-            let statusId = defaultStatusId;
-            if (row.status) {
-              const match = (userStatuses as any[] | null)?.find((s) =>
-                s.name.toLowerCase() === row.status.toLowerCase() ||
-                s.slug === row.status.toLowerCase().replace(/\s+/g, '_')
-              );
-              if (match) statusId = match.id;
-            }
-            const { data, error } = await supabase.from('tracked_grants').insert({
-              project_id: projectId,
-              user_id: access.ownerId,
-              funder_name: row.funder_name || 'Unknown Funder',
-              funder_ein: row.funder_ein || null,
-              grant_title: row.grant_title || null,
-              amount: row.amount ? parseFloat(row.amount) : null,
-              deadline: row.deadline || null,
-              notes: row.notes || null,
-              grant_url: row.url || null,
-              status_id: statusId,
-              source: 'csv_import',
-              is_external: true,
-            }).select().single();
-            if (error) throw error;
-            imported.push(data);
-          } catch (err: any) {
-            errors.push({ row: i + 1, error: sanitiseError(err, 'Could not import this row') });
-          }
-        }
+        const rows: NewGrant[] = body.rows.map((row: any) => {
+          const status = String(row.status || '').toLowerCase();
+          const match = status && (userStatuses as any[]).find((s) =>
+            s.name.toLowerCase() === status || s.slug === status.replace(/\s+/g, '_')
+          );
+          const amount = parseFloat(row.amount);
+          return {
+            project_id: projectId,
+            user_id: access.ownerId,
+            funder_name: row.funder_name || 'Unknown Funder',
+            funder_ein: row.funder_ein || null,
+            grant_title: row.grant_title || null,
+            amount: Number.isFinite(amount) ? amount : null,
+            deadline: row.deadline || null,
+            notes: row.notes || null,
+            grant_url: row.url || null,
+            status_id: match ? match.id : defaultStatusId,
+            source: 'csv_import',
+            is_external: true,
+          };
+        });
+        const { imported, skipped, errors } = await importRows(supabase, projectId, rows);
 
         // Fire-and-forget: auto-fetch deadlines for all successfully imported grants
         for (const grant of imported) {
@@ -317,7 +307,7 @@ Deno.serve(async (req: Request) => {
           fireAndForgetWebsiteLookup(ein);
         }
 
-        return jsonResponse(req, { imported: imported.length, errors, total: body.rows.length });
+        return jsonResponse(req, { imported: imported.length, skipped, errors, total: body.rows.length });
       }
 
       stage = 'post_create';
