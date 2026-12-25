@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { SUPABASE_URL } from './supabaseProject';
 import { safeSession } from './safeStorage';
+import { holdsSessionFor } from './tabSession';
 
 // Custom domain used only for OAuth branding (browser redirects).
 // API calls still go through the default Supabase domain for reliability.
@@ -9,6 +10,13 @@ export const SUPABASE_CUSTOM_DOMAIN = 'https://auth.fundermatch.org';
 export const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRndG90anZkdWJoanh6eWJtZGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIwNTA5NTQsImV4cCI6MjA4NzYyNjk1NH0.Wehk_mEUN0G7qzvYKlKbajL1tJqgFqu1joR1DG0M8cs';
 
+// Pinned to the project ref so it stays consistent regardless of whether the
+// client URL is the Supabase default or a custom domain.
+const SESSION_KEY = 'sb-tgtotjvdubhjxzybmdex-auth-token';
+
+/** Whether this tab itself is signed in as the user (see lib/tabSession.ts). */
+export const tabIsSignedInAs = (userId: string) => holdsSessionFor(safeSession.getItem(SESSION_KEY), userId);
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     // Use sessionStorage so the session is cleared when the browser is closed.
@@ -16,9 +24,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     // safeSession never throws when the browser denies storage access
     // (Trello prnL3oCE); it falls back to memory for that page view.
     storage: safeSession,
-    // Pin the storage key to the project ref so it stays consistent regardless of
-    // whether the client URL is the Supabase default or a custom domain.
-    storageKey: 'sb-tgtotjvdubhjxzybmdex-auth-token',
+    storageKey: SESSION_KEY,
     // Still persist within the same browser session (across page reloads / navigation)
     persistSession: true,
     // Automatically refresh tokens before they expire

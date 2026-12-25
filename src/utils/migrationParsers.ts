@@ -383,13 +383,14 @@ function col(row: Record<string, string>, key: string): string {
   return '';
 }
 
-/** Clean an EIN string to just digits, with optional dash format (XX-XXXXXXX). */
-function cleanEin(raw: string | null | undefined): string | null {
+/**
+ * An EIN as the funders table stores it: nine digits, no dash. Spreadsheets
+ * drop leading zeros, so a short one is padded back.
+ */
+export function cleanEin(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const digits = raw.replace(/\D/g, '');
-  if (digits.length === 9) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
-  if (digits.length >= 7) return digits; // partial but usable
-  return null;
+  return digits.length >= 7 && digits.length <= 9 ? digits.padStart(9, '0') : null;
 }
 
 /** Parse a dollar string like "$1,234,567" or "1234567" into a number. */
@@ -452,7 +453,6 @@ export async function matchFundersByEin(
   const result = new Map<string, { id: string; name: string }>();
   if (eins.length === 0) return result;
 
-  // Clean EINs to XX-XXXXXXX format for matching
   const cleanedEins = eins
     .map(e => cleanEin(e))
     .filter((e): e is string => e !== null);
