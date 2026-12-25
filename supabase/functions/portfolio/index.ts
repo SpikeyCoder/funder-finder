@@ -2,9 +2,9 @@
 // Auth: see _shared/auth.ts -- decodes JWT payload locally and queries via
 // service-role client filtered by user_id.
 
+import { allRows } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
-import { cell } from "../_shared/csv.ts";
 import { sanitiseError } from "../_shared/errors.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, OPTIONS" } as const;
@@ -32,13 +32,11 @@ Deno.serve(async (req: Request) => {
     const supabase = adminClient();
     const url = new URL(req.url);
 
-    const { data: allGrants, error: grantsError } = await supabase
+    const { data: grants, error: grantsError } = await allRows(supabase
       .from('tracked_grants')
       .select('*, pipeline_statuses(name, slug, color, is_terminal), projects(name)')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false });
+      .eq('user_id', userId));
     if (grantsError) return errorResponse(req, sanitiseError(grantsError), 500);
-    const grants = allGrants || [];
 
     const totalTracked = grants.length;
     const awardedGrants = grants.filter((g: any) => g.pipeline_statuses?.slug === 'awarded');
@@ -97,12 +95,7 @@ Deno.serve(async (req: Request) => {
       return sortAsc ? cmp : -cmp;
     });
 
-    const page = parseInt(url.searchParams.get('page') || '1');
-    const perPage = parseInt(url.searchParams.get('per_page') || '50');
-    const total = filteredGrants.length;
-    const paged = filteredGrants.slice((page - 1) * perPage, page * perPage);
-
-    const formattedGrants = paged.map((g: any) => ({
+    const formattedGrants = filteredGrants.map((g: any) => ({
       id: g.id,
       project_id: g.project_id,
       project_name: g.projects?.name || '',
@@ -114,36 +107,12 @@ Deno.serve(async (req: Request) => {
       status_color: g.pipeline_statuses?.color || '#95A5A6',
       amount: g.amount,
       deadline: g.deadline,
+      notes: g.notes,
+      grant_url: g.grant_url,
       source: g.source,
       added_at: g.added_at,
       updated_at: g.updated_at,
     }));
-
-    const isExport = url.searchParams.get('export') === 'true';
-    if (isExport) {
-      const csvHeader = 'Project,Funder Name,Grant Title,Status,Amount,Deadline,Notes,URL,Source,Added,Updated';
-      const csvRows = grants.map((g: any) => [
-        cell(g.projects?.name),
-        cell(g.funder_name),
-        cell(g.grant_title),
-        cell(g.pipeline_statuses?.name),
-        g.amount || '',
-        g.deadline || '',
-        cell(g.notes),
-        cell(g.grant_url),
-        cell(g.source),
-        g.added_at || '',
-        g.updated_at || '',
-      ].join(','));
-      const csv = [csvHeader, ...csvRows].join('\n');
-      return new Response(csv, {
-        headers: {
-          ...CORS_HEADERS(req),
-          'Content-Type': 'text/csv',
-          'Content-Disposition': 'attachment; filename="portfolio_export.csv"',
-        },
-      });
-    }
 
     return jsonResponse(req, {
       metrics: {
@@ -156,9 +125,6 @@ Deno.serve(async (req: Request) => {
       },
       pipeline_breakdown: pipelineBreakdown,
       grants: formattedGrants,
-      total,
-      page,
-      per_page: perPage,
     });
   } catch (err: any) {
     console.error('portfolio error:', err);

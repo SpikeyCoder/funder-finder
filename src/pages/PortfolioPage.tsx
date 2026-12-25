@@ -3,12 +3,15 @@ import { useNavigate, Link } from 'react-router-dom';
 import { Loader, Download, TrendingUp, Clock, DollarSign, Target, Award, AlertTriangle, Filter, ArrowUpDown, ArrowUp, ArrowDown, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getEdgeFunctionHeaders } from '../lib/supabase';
+import GrantsNotLoaded from '../components/GrantsNotLoaded';
+import ShowMore, { ROWS_AT_ONCE } from '../components/ShowMore';
 import ScrollRegion from '../components/ScrollRegion';
 import StatusPill from '../components/StatusPill';
 import NavBar from '../components/NavBar';
 import type { PortfolioMetrics, PortfolioGrant } from '../types';
 import { isPast, showDay } from '../lib/day';
 import { SUPABASE_URL } from '../lib/supabaseProject';
+import { cell } from '../../supabase/functions/_shared/csv.ts';
 
 const PORTFOLIO_URL = `${SUPABASE_URL}/functions/v1/portfolio`;
 
@@ -32,7 +35,8 @@ export default function PortfolioPage() {
   const [metrics, setMetrics] = useState<PortfolioMetrics | null>(null);
   const [pipelineBreakdown, setPipelineBreakdown] = useState<{ name: string; color: string; count: number }[]>([]);
   const [grants, setGrants] = useState<PortfolioGrant[]>([]);
-  const [_total, setTotal] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [shown, setShown] = useState(ROWS_AT_ONCE);
 
   // FM-IC-DSC-006 + FM-IC-TRK-006 — cross-project filter + sort
   const [filterProject, setFilterProject] = useState<string>('all');
@@ -52,36 +56,17 @@ export default function PortfolioPage() {
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(PORTFOLIO_URL, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        setMetrics(data.metrics);
-        setPipelineBreakdown(data.pipeline_breakdown || []);
-        setGrants(data.grants || []);
-        setTotal(data.total || 0);
-      }
+      if (!res.ok) throw new Error(`Portfolio failed to load: ${res.status}`);
+      const data = await res.json();
+      setMetrics(data.metrics);
+      setPipelineBreakdown(data.pipeline_breakdown || []);
+      setGrants(data.grants || []);
+      setFailed(false);
     } catch (err) {
       console.error('Error loading portfolio:', err);
+      setFailed(true);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleExport = async () => {
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      const res = await fetch(`${PORTFOLIO_URL}?export=true`, { headers });
-      if (res.ok) {
-        const csv = await res.text();
-        const blob = new Blob([csv], { type: 'text/csv' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'fundermatch_portfolio_export.csv';
-        a.click();
-        URL.revokeObjectURL(url);
-      }
-    } catch (err) {
-      console.error('Export error:', err);
     }
   };
 
@@ -127,6 +112,22 @@ export default function PortfolioPage() {
       // project
       return a.project_name.localeCompare(b.project_name) * dir;
     });
+
+  // The grants the table lists, in its order
+  const handleExport = () => {
+    const rows = filteredGrants.map(g => [
+      cell(g.project_name), cell(g.funder_name), cell(g.grant_title), cell(g.status_name), g.amount || '', g.deadline || '',
+      cell(g.notes), cell(g.grant_url), cell(g.source), g.added_at, g.updated_at,
+    ].join(','));
+    const csv = ['Project,Funder Name,Grant Title,Status,Amount,Deadline,Notes,URL,Source,Added,Updated', ...rows].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fundermatch_portfolio_export.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const hasActiveFilter = filterProject !== 'all' || filterStatus !== 'all' || !!filterDeadlineFrom || !!filterDeadlineTo;
   const clearFilters = () => {
     setFilterProject('all'); setFilterStatus('all');
@@ -141,11 +142,13 @@ export default function PortfolioPage() {
         <div className="max-w-6xl mx-auto">
           <div className="flex items-center justify-between mb-8">
             <h1 className="text-3xl font-bold text-white">Portfolio</h1>
-            <button onClick={handleExport} disabled={grants.length === 0}
+            <button onClick={handleExport} disabled={filteredGrants.length === 0}
               className="flex items-center gap-2 px-4 py-2 bg-[#161b22] border border-[#30363d] text-gray-300 rounded-lg text-sm hover:border-[#484f58] transition-colors disabled:opacity-50">
               <Download size={16} /> Export CSV
             </button>
           </div>
+
+          {failed && <GrantsNotLoaded onRetry={loadPortfolio} />}
 
           {/* Metrics Cards */}
           {metrics && (
@@ -254,7 +257,7 @@ export default function PortfolioPage() {
                 </button>
               </div>
               <div className="text-xs text-gray-400 ml-auto">
-                Showing {filteredGrants.length} of {grants.length}
+                Showing {filteredGrants.length.toLocaleString('en-US')} of {grants.length.toLocaleString('en-US')}
               </div>
             </div>
           )}
@@ -324,7 +327,7 @@ export default function PortfolioPage() {
               <p className="text-gray-400 mb-2">No grants match your filters.</p>
               <button onClick={clearFilters} className="mt-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium">Clear filters</button>
             </div>
-          ) : grants.length === 0 ? (
+          ) : grants.length === 0 ? !failed && (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
               <p className="text-gray-400">No grants tracked yet.</p>
               <button onClick={() => navigate('/dashboard')}
@@ -346,7 +349,7 @@ export default function PortfolioPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#30363d]">
-                    {filteredGrants.map(g => {
+                    {filteredGrants.slice(0, shown).map(g => {
                       const isOverdue = g.deadline && isPast(g.deadline) && !['awarded', 'rejected'].includes(g.status_slug);
                       return (
                         <tr key={g.id} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => navigate(`/projects/${g.project_id}/tracker`)}>
@@ -373,6 +376,7 @@ export default function PortfolioPage() {
                   </tbody>
                 </table>
               </ScrollRegion>
+              <ShowMore shown={shown} total={filteredGrants.length} onMore={() => setShown(n => n + ROWS_AT_ONCE)} />
             </div>
           )}
         </div>

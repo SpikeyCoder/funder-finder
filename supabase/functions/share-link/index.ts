@@ -4,6 +4,7 @@ import { sanitiseError } from '../_shared/errors.ts';
 // user-filtered queries). Replaces the createUserScopedClient flow that was
 // unreliable in the Edge runtime.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { allRows, newestFirst } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { ipRateLimit } from "../_shared/rate_limit.ts";
 
@@ -62,18 +63,14 @@ Deno.serve(async (req: Request) => {
     // Fetch project data based on scope
     let data: any = { project: link.projects, scope: link.scope };
 
-    if (link.scope === 'tracker') {
-      const { data: grants } = await serviceRole
+    if (link.scope === 'tracker' || link.scope === 'portfolio') {
+      const { data: grants, error } = await allRows(serviceRole
         .from('tracked_grants')
-        .select('id, funder_name, grant_title, status_id, deadline, awarded_amount, pipeline_statuses(name, color)')
-        .eq('project_id', link.project_id);
-      data.grants = grants;
-    } else if (link.scope === 'portfolio') {
-      const { data: grants } = await serviceRole
-        .from('tracked_grants')
-        .select('id, funder_name, grant_title, status_id, deadline, awarded_amount, pipeline_statuses(name, color, is_terminal)')
-        .eq('project_id', link.project_id);
-      data.grants = grants;
+        .select('id, funder_name, grant_title, status_id, deadline, awarded_amount, added_at, pipeline_statuses(name, color, is_terminal)')
+        .eq('project_id', link.project_id));
+      if (error) return json(req, { error: sanitiseError(error) }, 500);
+      // Oldest first
+      data.grants = grants.sort(newestFirst('added_at')).reverse().map(({ added_at: _, ...grant }) => grant);
     }
 
     return json(req, data);

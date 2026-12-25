@@ -1,6 +1,8 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { ArrowLeft, Save, Loader, Users, RefreshCw, Plus, Download, Upload, X, CheckCircle, Clock, AlertTriangle, ExternalLink, Trash2, ClipboardList, Calendar, Paperclip, Sparkles, ChevronDown, Circle, Check } from 'lucide-react';
+import GrantsNotLoaded from '../components/GrantsNotLoaded';
+import ShowMore, { ROWS_AT_ONCE } from '../components/ShowMore';
 import ScrollRegion from '../components/ScrollRegion';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
@@ -19,8 +21,6 @@ import { NTEE_CATEGORIES, nteeLabel } from '../lib/nteeCategories';
 import { lastUpdate, searchesOnOpening, updateMatches } from '../lib/updateMatches';
 
 const SUGGEST_PEERS_URL = `${SUPABASE_URL}/functions/v1/suggest-peers`;
-/** Rows the tracker table draws before Show more; thousands at once would slow the page. */
-const GRANTS_AT_ONCE = 500;
 const TRACKED_GRANTS_URL = `${SUPABASE_URL}/functions/v1/tracked-grants`;
 const PIPELINE_STATUSES_URL = `${SUPABASE_URL}/functions/v1/pipeline-statuses`;
 const GRANT_TASKS_URL = `${SUPABASE_URL}/functions/v1/grant-tasks`;
@@ -111,7 +111,7 @@ export default function ProjectWorkspace() {
   // Audit (2026-05-30) graded DSC-006 PARTIAL because deadline range
   // filtering was not present on the discovery / tracked-grants surface
   // inside a project (only on the cross-project Portfolio view).
-  const [grantsShown, setGrantsShown] = useState(GRANTS_AT_ONCE);
+  const [grantsShown, setGrantsShown] = useState(ROWS_AT_ONCE);
   const [trackerDeadlineFrom, setTrackerDeadlineFrom] = useState<string>('');
   const [trackerDeadlineTo, setTrackerDeadlineTo] = useState<string>('');
   const [trackerStatusFilter, setTrackerStatusFilter] = useState<string>('all');
@@ -157,6 +157,7 @@ export default function ProjectWorkspace() {
   const [projectLoading, setProjectLoading] = useState(true);
   const [matchesLoading, setMatchesLoading] = useState(true);
   const [trackerLoading, setTrackerLoading] = useState(false);
+  const [trackerFailed, setTrackerFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [computing, setComputing] = useState(false);
@@ -349,13 +350,14 @@ export default function ProjectWorkspace() {
 
       // Load tracked grants for this project
       const grantsRes = await fetch(`${TRACKED_GRANTS_URL}?project_id=${id}`, { headers });
-      if (grantsRes.ok) {
-        const data = await grantsRes.json();
-        setTeamCanEdit(data.can_edit === true);
-        if (!statusUpdateInFlight.current) setTrackedGrants(data.grants || []);
-      }
+      if (!grantsRes.ok) throw new Error(`Grants failed to load: ${grantsRes.status}`);
+      const data = await grantsRes.json();
+      setTeamCanEdit(data.can_edit === true);
+      if (!statusUpdateInFlight.current) setTrackedGrants(data.grants || []);
+      setTrackerFailed(false);
     } catch (err) {
       console.error('Error loading tracker:', err);
+      setTrackerFailed(true);
     } finally {
       setTrackerLoading(false);
     }
@@ -1211,7 +1213,7 @@ export default function ProjectWorkspace() {
             <div className="flex-1 min-w-0">
               <h1 className="text-2xl sm:text-3xl font-bold text-white wrap-break-word">{project.name}</h1>
               {project.description && <p className="text-gray-400 mt-2">{project.description}</p>}
-              {!isOwner && !trackerLoading && (
+              {!isOwner && !trackerLoading && !trackerFailed && (
                 <p className="text-sm text-gray-400 mt-2">
                   Shared with you by your team. {canEdit ? 'You can edit its grants and tasks.' : 'You can view it, but not edit it.'}
                 </p>
@@ -1220,6 +1222,7 @@ export default function ProjectWorkspace() {
           </div>
 
           {error && <div role="alert" aria-live="polite" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{friendlyError(error)}</div>}
+          {trackerFailed && !trackerLoading && <GrantsNotLoaded onRetry={loadTrackerData} />}
 
           {/* Tabs */}
           <nav ref={tabsRef} aria-label="Project sections" className="mb-6 overflow-x-auto">
@@ -1340,7 +1343,7 @@ export default function ProjectWorkspace() {
                     <ExternalLink size={14} /> Share
                   </button>
                 )}
-                <span className="text-sm text-gray-400 ml-auto">
+                <span className={trackerFailed && trackedGrants.length === 0 ? 'hidden' : 'text-sm text-gray-400 ml-auto'}>
                   {trackedGrants.length.toLocaleString('en-US')} grant{trackedGrants.length !== 1 ? 's' : ''} tracked
                 </span>
               </div>
@@ -1408,7 +1411,7 @@ export default function ProjectWorkspace() {
 
               {trackerLoading ? (
                 <div className="flex items-center justify-center py-12"><Loader className="animate-spin text-gray-400" size={24} /></div>
-              ) : trackedGrants.length === 0 ? (
+              ) : trackedGrants.length === 0 ? !trackerFailed && (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <p className="text-gray-400 mb-2">No grants tracked yet.</p>
                   {canEdit && <p className="text-gray-400 text-sm">Save funders from Matches, add grants manually, or import from CSV.</p>}
@@ -1503,12 +1506,7 @@ export default function ProjectWorkspace() {
                       </tbody>
                     </table>
                   </ScrollRegion>
-                  {filteredTrackedGrants.length > grantsShown && (
-                    <div className="flex items-center justify-center gap-3 p-3 border-t border-[#30363d] text-sm text-gray-400">
-                      Showing {grantsShown.toLocaleString('en-US')} of {filteredTrackedGrants.length.toLocaleString('en-US')}
-                      <button onClick={() => setGrantsShown(n => n + GRANTS_AT_ONCE)} className="text-blue-400 hover:underline min-h-6">Show more</button>
-                    </div>
-                  )}
+                  <ShowMore shown={grantsShown} total={filteredTrackedGrants.length} onMore={() => setGrantsShown(n => n + ROWS_AT_ONCE)} />
                 </div>
               )}
             </div>
@@ -1594,7 +1592,7 @@ export default function ProjectWorkspace() {
                 </div>
               </div>
 
-              {trackedGrants.length === 0 ? (
+              {trackedGrants.length === 0 ? !trackerFailed && (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <Calendar size={32} className="mx-auto text-gray-400 mb-3" />
                   <p className="text-gray-400 mb-4">Deadlines of tracked grants show up here.</p>

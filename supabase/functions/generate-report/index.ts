@@ -3,6 +3,7 @@ import { sanitiseError } from '../_shared/errors.ts';
 // Auth: local JWT decode via authFromRequest + adminClient (service-role for
 // user-filtered queries). Replaces the createUserScopedClient flow that was
 // unreliable in the Edge runtime.
+import { allRows, newestFirst } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { filterGrants, GRANT_COLUMNS, parseFilters, type ReportGrant, toCsv } from "../_shared/report.ts";
@@ -33,13 +34,12 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { data, error } = await supabase
+    const { data, error } = await allRows(supabase
       .from('tracked_grants')
       .select(GRANT_COLUMNS)
-      .eq('user_id', userId)
-      .order('added_at', { ascending: false });
+      .eq('user_id', userId));
     if (error) throw error;
-    const grants = filterGrants(data as unknown as ReportGrant[], filters);
+    const grants = filterGrants((data as ReportGrant[]).sort(newestFirst('added_at')), filters);
 
     if (format === 'csv') {
       return new Response(toCsv(grants), {

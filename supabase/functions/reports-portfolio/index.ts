@@ -3,6 +3,7 @@ import { sanitiseError } from '../_shared/errors.ts';
 // Auth: local JWT decode via authFromRequest + adminClient (service-role for
 // user-filtered queries). Replaces the createUserScopedClient flow that was
 // unreliable in the Edge runtime.
+import { allRows, newestFirst } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
@@ -30,13 +31,14 @@ Deno.serve(async (req: Request) => {
     if (!filters) return json(req, { error: 'Unknown period' }, 400);
 
     const [grantRows, complianceRows] = await Promise.all([
-      supabase.from('tracked_grants').select(GRANT_COLUMNS).eq('user_id', userId),
-      supabase.from('compliance_requirements').select('tracked_grant_id, status, due_date').eq('user_id', userId),
+      allRows(supabase.from('tracked_grants').select(GRANT_COLUMNS).eq('user_id', userId)),
+      allRows(supabase.from('compliance_requirements').select('id, tracked_grant_id, status, due_date').eq('user_id', userId)),
     ]);
     if (grantRows.error) throw grantRows.error;
     if (complianceRows.error) throw complianceRows.error;
 
-    const all = grantRows.data as unknown as ReportGrant[];
+    // Oldest first, so projects keep their places as grants are added
+    const all = (grantRows.data as ReportGrant[]).sort(newestFirst('added_at')).reverse();
     const grants = filterGrants(all, filters);
     // Unfiltered, this also counts requirements on grants a teammate tracks
     const filtered = filters.period !== 'all' || filters.projectIds.length > 0 || filters.statuses.length > 0;

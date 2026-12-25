@@ -10,6 +10,7 @@ const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const MAILGUN_API_KEY = Deno.env.get('MAILGUN_API_KEY') || '';
 const MAILGUN_DOMAIN = Deno.env.get('MAILGUN_DOMAIN') || 'mg.fundermatch.org';
 
+import { allRows } from "../_shared/all_rows.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
 import { notificationEmail } from "../_shared/notification_email.ts";
@@ -108,13 +109,13 @@ async function scheduleDeadlineReminders(supabase: any): Promise<number> {
     const email = userData.user.email;
 
     // Get tracked grants with upcoming deadlines
-    const { data: grants } = await supabase
+    const { data: grants, error } = await allRows(supabase
       .from('tracked_grants')
       .select('id, funder_name, grant_title, deadline, project_id, pipeline_statuses(name, is_terminal)')
       .eq('user_id', pref.user_id)
-      .not('deadline', 'is', null);
+      .not('deadline', 'is', null));
 
-    if (!grants) continue;
+    if (error) { sanitiseError(error); continue; }
 
     for (const grant of grants) {
       if ((grant as any).pipeline_statuses?.is_terminal) continue;
@@ -281,14 +282,14 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
     if (!userData?.user?.email) continue;
     const email = userData.user.email;
 
-    const { data: tasks } = await supabase
+    const { data: tasks, error } = await allRows(supabase
       .from('tasks')
       .select('id, title, due_date, tracked_grant_id, project_id, tracked_grants(funder_name)')
       .or(`user_id.eq.${pref.user_id},assignee_user_id.eq.${pref.user_id}`)
       .neq('status', 'done')
-      .not('due_date', 'is', null);
+      .not('due_date', 'is', null));
 
-    if (!tasks) continue;
+    if (error) { sanitiseError(error); continue; }
 
     for (const task of tasks) {
       const dueDate = new Date(task.due_date);
