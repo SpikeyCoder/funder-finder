@@ -192,37 +192,35 @@ async function scheduleNewMatchNotifications(supabase: any): Promise<number> {
     const email = userData.user.email;
 
     // Projects owned by this user.
-    const { data: projects } = await supabase
+    const { data: projects, error: projectsError } = await allRows(supabase
       .from('projects')
       .select('id, name')
-      .eq('user_id', pref.user_id);
+      .eq('user_id', pref.user_id));
 
-    if (!projects || projects.length === 0) continue;
+    if (projectsError) { sanitiseError(projectsError); continue; }
 
     for (const project of projects) {
       // Candidate high-scoring matches for this project.
-      const { data: matches } = await supabase
+      const { data: matches, error: matchesError } = await allRows(supabase
         .from('project_matches')
-        .select('funder_ein, funder_name, match_score')
+        .select('id, funder_ein, funder_name, match_score')
         .eq('project_id', project.id)
-        .gte('match_score', NEW_MATCH_MIN_SCORE)
-        .order('match_score', { ascending: false });
+        .gte('match_score', NEW_MATCH_MIN_SCORE));
 
-      if (!matches || matches.length === 0) continue;
+      if (matchesError) { sanitiseError(matchesError); continue; }
+      if (matches.length === 0) continue;
+      matches.sort((a, b) => b.match_score - a.match_score);
 
-      // Which of these funders has the user already been alerted about?
-      const eins = matches
-        .map((m: any) => m.funder_ein)
-        .filter((e: any) => !!e);
-      if (eins.length === 0) continue;
-
-      const { data: alreadyNotified } = await supabase
+      // Which funders has the user already been alerted about?
+      const { data: alreadyNotified, error: notifiedError } = await allRows(supabase
         .from('project_match_notifications')
-        .select('funder_ein')
-        .eq('project_id', project.id)
-        .in('funder_ein', eins);
+        .select('id, funder_ein')
+        .eq('project_id', project.id));
 
-      const seen = new Set((alreadyNotified || []).map((r: any) => r.funder_ein));
+      // Without them, every match would look new
+      if (notifiedError) { sanitiseError(notifiedError); continue; }
+
+      const seen = new Set(alreadyNotified.map((r: any) => r.funder_ein));
       const fresh = matches.filter((m: any) => m.funder_ein && !seen.has(m.funder_ein));
       if (fresh.length === 0) continue;
 

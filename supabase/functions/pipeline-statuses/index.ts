@@ -23,6 +23,7 @@ function errorResponse(req: Request, message: string, status = 400) {
   return jsonResponse(req, { error: message }, status);
 }
 
+// The same statuses sign-up gives an account (handle_new_user_pipeline)
 async function ensureDefaultStatuses(supabase: any, userId: string) {
   const { data: existing } = await supabase
     .from('pipeline_statuses')
@@ -31,16 +32,14 @@ async function ensureDefaultStatuses(supabase: any, userId: string) {
     .limit(1);
   if (existing && existing.length > 0) return;
   await supabase.from('pipeline_statuses').insert([
-    { user_id: userId, name: 'Researching', slug: 'researching', color: '#95A5A6', sort_order: 0, is_default: true, is_terminal: false },
-    { user_id: userId, name: 'Planned', slug: 'planned', color: '#3498DB', sort_order: 1, is_default: true, is_terminal: false },
-    { user_id: userId, name: 'In Progress', slug: 'in_progress', color: '#2980B9', sort_order: 2, is_default: true, is_terminal: false },
-    { user_id: userId, name: 'LOI Submitted', slug: 'loi_submitted', color: '#9B59B6', sort_order: 3, is_default: true, is_terminal: false },
-    { user_id: userId, name: 'Submitted', slug: 'submitted', color: '#1ABC9C', sort_order: 4, is_default: true, is_terminal: false },
-    { user_id: userId, name: 'Application Submitted', slug: 'application_submitted', color: '#2ECC71', sort_order: 5, is_default: true, is_terminal: false },
-    { user_id: userId, name: 'Under Review', slug: 'under_review', color: '#F39C12', sort_order: 6, is_default: true, is_terminal: false },
-    { user_id: userId, name: 'Awarded', slug: 'awarded', color: '#27AE60', sort_order: 7, is_default: true, is_terminal: true },
-    { user_id: userId, name: 'Rejected', slug: 'rejected', color: '#E74C3C', sort_order: 8, is_default: true, is_terminal: true },
-    { user_id: userId, name: 'On Hold', slug: 'on_hold', color: '#BDC3C7', sort_order: 9, is_default: true, is_terminal: false },
+    { user_id: userId, name: 'Researching', slug: 'researching', color: '#6366f1', sort_order: 0, is_default: true, is_terminal: false },
+    { user_id: userId, name: 'Prospecting', slug: 'prospecting', color: '#8b5cf6', sort_order: 1, is_default: true, is_terminal: false },
+    { user_id: userId, name: 'Planned', slug: 'planned', color: '#3b82f6', sort_order: 2, is_default: true, is_terminal: false },
+    { user_id: userId, name: 'LOI Submitted', slug: 'loi_submitted', color: '#06b6d4', sort_order: 3, is_default: true, is_terminal: false },
+    { user_id: userId, name: 'Application Submitted', slug: 'application_submitted', color: '#10b981', sort_order: 4, is_default: true, is_terminal: false },
+    { user_id: userId, name: 'Under Review', slug: 'under_review', color: '#f59e0b', sort_order: 5, is_default: true, is_terminal: false },
+    { user_id: userId, name: 'Awarded', slug: 'awarded', color: '#22c55e', sort_order: 6, is_default: true, is_terminal: true },
+    { user_id: userId, name: 'Declined', slug: 'declined', color: '#ef4444', sort_order: 7, is_default: true, is_terminal: true },
   ]);
 }
 

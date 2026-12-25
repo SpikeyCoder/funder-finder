@@ -97,7 +97,8 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'DELETE') {
       const id = url.searchParams.get('id');
       if (!id) return json(req, { error: 'id required' }, 400);
-      await supabase.from('compliance_requirements').delete().eq('id', id).eq('user_id', userId);
+      const { error } = await supabase.from('compliance_requirements').delete().eq('id', id).eq('user_id', userId);
+      if (error) throw error;
       return json(req, { success: true });
     }
 
