@@ -53,8 +53,10 @@ const RouteFallback = () => (
 // Wrap Routes in a component that reads location so we can key on pathname.
 // Changing the key forces a remount, which re-triggers the CSS fade-in animation.
 // Also handles post-login redirects (e.g. to /saved after a pending funder is auto-saved).
+// A project's tabs share a key, so changing tab keeps what is unsaved on its page.
 function AnimatedRoutes() {
   const location = useLocation();
+  const page = location.pathname.match(/^\/projects\/(?!new(?:\/|$))[^/]+/)?.[0] ?? location.pathname;
   const navigate = useNavigate();
   const { user, postLoginRedirect, clearPostLoginRedirect } = useAuth();
   const prevUserRef = useRef(user);
@@ -93,8 +95,8 @@ function AnimatedRoutes() {
   }, [user, navigate, location.pathname]);
 
   return (
-    <div key={location.pathname} className="page-fade-in">
-      <ErrorBoundary>
+    <div key={page} className="page-fade-in">
+      <ErrorBoundary path={location.pathname}>
       <Suspense fallback={<RouteFallback />}>
         <Routes location={location}>
           {/* Public routes */}
