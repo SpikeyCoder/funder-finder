@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useState, useMemo } from 'react';
+import { cloneElement, useEffect, useRef, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
@@ -6,7 +6,8 @@ import { ArrowRight, ArrowLeft, User, FolderPlus, Search, Bookmark, Sparkles } f
 import NavBar from '../components/NavBar';
 import OnboardingAdvisor from '../components/OnboardingAdvisor';
 import type { OrgProfile } from '../lib/onboardingAdvisor';
-import { updateMatches } from '../lib/updateMatches';
+import { findFirstProject, formFor, saveFirstProject } from '../lib/firstProject';
+import { updateMatches, type SearchableProject } from '../lib/updateMatches';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
 const ONBOARDING_URL = `${SUPABASE_URL}/functions/v1/onboarding`;
@@ -55,6 +56,10 @@ export default function OnboardingPage() {
   const [focusArea, setFocusArea] = useState('');
   const [projectError, setProjectError] = useState<string | null>(null);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
+  // The project this step already created: null if none, undefined until known
+  const firstProject = useRef<SearchableProject | null | undefined>(undefined);
+  // Whether the server has recorded it, which is how it's found after a reload
+  const firstProjectRecorded = useRef(false);
 
   const FIELDS_OF_WORK_OPTIONS: string[] = [
     'Arts & Culture',
@@ -86,7 +91,23 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (!loading && user) loadProgress();
-  }, [user, loading]);
+    // By id: returning to the tab renews `user`, and loading again would move
+    // the user to another step or replace what they are typing
+  }, [user?.id, loading]);
+
+  /** Looks up the project this step already created, and shows it in the form. */
+  const loadFirstProject = async (userId: string) => {
+    const project = await findFirstProject(supabase, userId);
+    if (firstProject.current !== undefined) return;
+    firstProject.current = project;
+    if (!project) return;
+    firstProjectRecorded.current = true;
+    const form = formFor(project);
+    setProjectName(form.name);
+    setProjectDescription(form.description);
+    setTargetFunding(form.funding);
+    setFocusArea(form.focusArea);
+  };
 
   const loadProgress = async () => {
     try {
@@ -105,6 +126,7 @@ export default function OnboardingPage() {
         // the render's STEPS[currentStep - 1] lookup can't come back undefined.
         setCurrentStep(Math.min(Math.max(Number(data.current_step) || 1, 1), STEPS.length));
         setCompletedSteps(data.completed_steps || []);
+        if (user && firstProject.current === undefined) await loadFirstProject(user.id);
       }
     } catch (err) {
       console.error('Error loading onboarding:', err);
@@ -152,7 +174,8 @@ export default function OnboardingPage() {
   };
 
   /**
-   * Create a project row in public.projects from the Step 3 form, then
+   * Create a project row in public.projects from the Step 3 form, or update
+   * the one it already created if the user came back to this step, then
    * record the project ID on onboarding_progress.first_project_id so the
    * rest of the onboarding flow (and the dashboard) can reference it.
    */
@@ -167,45 +190,43 @@ export default function OnboardingPage() {
         return false;
       }
 
-      // Parse targetFunding into an integer (strip non-numeric chars)
-      const parsedBudget = targetFunding
-        ? parseInt(targetFunding.replace(/[^0-9]/g, ''), 10) || null
-        : null;
+      if (firstProject.current === undefined) {
+        await loadFirstProject(activeUser.id);
+        if (firstProject.current) {
+          setProjectError('You already created this project. Check it, then press Continue.');
+          return false;
+        }
+      }
 
-      const { data, error: insertError } = await supabase
-        .from('projects')
-        .insert({
-          user_id: activeUser.id,
-          name: projectName.trim(),
-          description: projectDescription.trim() || null,
-          fields_of_work: focusArea ? [focusArea] : null,
-          budget_min: parsedBudget,
-          budget_max: parsedBudget,
-          is_default: true,
-        })
-        .select()
-        .single();
-
-      if (insertError) throw insertError;
+      const before = firstProject.current ?? null;
+      const data = await saveFirstProject(supabase, activeUser.id, {
+        name: projectName, description: projectDescription, funding: targetFunding, focusArea,
+      }, before);
+      firstProject.current = data;
 
       // Find its funders while the user goes through the last steps. The
       // project's page says so if this fails, or searches if it was cut short.
-      getEdgeFunctionHeaders()
-        .then((headers) => updateMatches(supabase, data, headers))
-        .catch((err) => console.warn('Match computation failed (non-blocking):', err));
+      if (data !== before) {
+        getEdgeFunctionHeaders()
+          .then((headers) => updateMatches(supabase, data, headers))
+          .catch((err) => console.warn('Match computation failed (non-blocking):', err));
+      }
 
-      // Record the project on onboarding_progress so the dashboard knows
-      // the user created their first project during onboarding.
-      try {
-        const headers = await getEdgeFunctionHeaders();
-        await fetch(ONBOARDING_URL, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify({ first_project_id: data.id }),
-        });
-      } catch (progressErr) {
-        // Non-blocking — the project was already created successfully.
-        console.warn('Could not update onboarding progress with project ID:', progressErr);
+      if (!firstProjectRecorded.current) {
+        try {
+          const headers = await getEdgeFunctionHeaders();
+          const res = await fetch(ONBOARDING_URL, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify({ first_project_id: data.id }),
+          });
+          if (!res.ok) throw new Error(`Onboarding answered ${res.status}`);
+          firstProjectRecorded.current = true;
+        } catch (progressErr) {
+          // Non-blocking: the project is saved, and this is tried again if
+          // the user comes back to this step.
+          console.warn('Could not update onboarding progress with project ID:', progressErr);
+        }
       }
 
       return true;
@@ -509,7 +530,7 @@ export default function OnboardingPage() {
                 <p role="alert" className="text-xs text-red-400">{projectError}</p>
               )}
               {isCreatingProject && (
-                <p className="text-xs text-gray-500">Creating your project...</p>
+                <p className="text-xs text-gray-500">Saving your project...</p>
               )}
             </div>
           )}
@@ -560,7 +581,7 @@ export default function OnboardingPage() {
             <button onClick={handleNext}
               disabled={isCreatingProject || isSaving}
               className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-              {isCreatingProject ? 'Creating...' : currentStep >= 5 ? 'Finish Setup' : 'Continue'} <ArrowRight size={16} />
+              {isCreatingProject ? 'Saving...' : currentStep >= 5 ? 'Finish Setup' : 'Continue'} <ArrowRight size={16} />
             </button>
           </div>
         </div>
