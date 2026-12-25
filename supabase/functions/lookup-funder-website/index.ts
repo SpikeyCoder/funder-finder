@@ -9,7 +9,7 @@ import { formatEin } from '../_shared/ein.ts';
  *
  * Called from:
  *  - FunderDetail page (frontend, with user JWT)
- *  - tracked-grants fire-and-forget (service role)
+ *  - tracked-grants, in the background after grants are added (with user JWT)
  *
  * POST body: { "funder_ein": "123456789" }
  * Response:  { "url": "https://...", "confidence": "high", "source": "claude" }
@@ -249,7 +249,7 @@ Deno.serve(async (req) => {
   }
 
   // ── Auth (FM-2026-06-10-02) ───────────────────────────────────────────────
-  // Reject anonymous callers; accept user JWTs and service-role tokens.
+  // Signed-in people only.
   // authFromRequest() rejects is_anonymous=true and tokens without `sub`.
   try {
     await authFromRequest(req);
