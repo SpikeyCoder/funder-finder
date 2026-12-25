@@ -4,6 +4,7 @@
 
 import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { cell } from "../_shared/csv.ts";
 import { sanitiseError } from "../_shared/errors.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, OPTIONS" } as const;
@@ -122,15 +123,15 @@ Deno.serve(async (req: Request) => {
     if (isExport) {
       const csvHeader = 'Project,Funder Name,Grant Title,Status,Amount,Deadline,Notes,URL,Source,Added,Updated';
       const csvRows = grants.map((g: any) => [
-        `"${(g.projects?.name || '').replace(/"/g, '""')}"`,
-        `"${(g.funder_name || '').replace(/"/g, '""')}"`,
-        `"${(g.grant_title || '').replace(/"/g, '""')}"`,
-        `"${(g.pipeline_statuses?.name || '').replace(/"/g, '""')}"`,
+        cell(g.projects?.name),
+        cell(g.funder_name),
+        cell(g.grant_title),
+        cell(g.pipeline_statuses?.name),
         g.amount || '',
         g.deadline || '',
-        `"${(g.notes || '').replace(/"/g, '""')}"`,
-        `"${(g.grant_url || '').replace(/"/g, '""')}"`,
-        g.source || '',
+        cell(g.notes),
+        cell(g.grant_url),
+        cell(g.source),
         g.added_at || '',
         g.updated_at || '',
       ].join(','));

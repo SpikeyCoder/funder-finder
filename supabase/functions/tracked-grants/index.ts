@@ -5,9 +5,11 @@
 
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
+import { cell } from "../_shared/csv.ts";
 import { sanitiseError } from "../_shared/errors.ts";
 import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
+import { allRows, PAGE } from "./all_rows.ts";
 import { importRows, type NewGrant } from "./import_rows.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
@@ -207,35 +209,26 @@ Deno.serve(async (req: Request) => {
       if (deadlineFrom) query = query.gte('deadline', deadlineFrom);
       if (deadlineTo) query = query.lte('deadline', deadlineTo);
 
-      const sortBy = url.searchParams.get('sort_by') || 'added_at';
-      const sortOrder = url.searchParams.get('sort_order') === 'asc';
-      query = query.order(sortBy, { ascending: sortOrder });
-
-      const page = parseInt(url.searchParams.get('page') || '1');
-      const perPage = parseInt(url.searchParams.get('per_page') || '50');
-      const from = (page - 1) * perPage;
-      query = query.range(from, from + perPage - 1);
-
-      const { data: grants, error, count } = await query;
+      const byId = query.order('id').limit(PAGE);
+      const { data: grants, error } = await allRows((after) => after ? byId.gt('id', after) : byId);
       if (error) return errorResponse(req, sanitiseError(error), 500, { stage });
+      grants.sort((a: any, b: any) => Date.parse(b.added_at) - Date.parse(a.added_at));
 
       if (isExport) {
         const csvHeader = 'Funder Name,Grant Title,Status,Amount,Deadline,Notes,URL,Source,Added,Updated';
-        const csvRows = (grants || []).map((g: any) => {
-          const status = g.pipeline_statuses?.name || '';
-          return [
-            `"${(g.funder_name || '').replace(/"/g, '""')}"`,
-            `"${(g.grant_title || '').replace(/"/g, '""')}"`,
-            `"${status}"`,
+        const csvRows = grants.map((g: any) =>
+          [
+            cell(g.funder_name),
+            cell(g.grant_title),
+            cell(g.pipeline_statuses?.name),
             g.amount || '',
             g.deadline || '',
-            `"${(g.notes || '').replace(/"/g, '""')}"`,
-            `"${(g.grant_url || '').replace(/"/g, '""')}"`,
-            g.source || '',
+            cell(g.notes),
+            cell(g.grant_url),
+            cell(g.source),
             g.added_at || '',
             g.updated_at || '',
-          ].join(',');
-        });
+          ].join(','));
         const csv = [csvHeader, ...csvRows].join('\n');
         return new Response(csv, {
           headers: {
@@ -246,7 +239,7 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      return jsonResponse(req, { grants: grants || [], total: count, page, per_page: perPage, can_edit: access?.canEdit ?? true });
+      return jsonResponse(req, { grants, total: grants.length, can_edit: access?.canEdit ?? true });
     }
 
     if (req.method === 'POST') {

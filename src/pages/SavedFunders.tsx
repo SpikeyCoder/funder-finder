@@ -1,5 +1,6 @@
 import { useNavigate, Link } from 'react-router-dom';
 import { useEffect, useState, useRef } from 'react';
+import { cell } from '../../supabase/functions/_shared/csv.ts';
 import {
   ArrowLeft, BookmarkX, Download, ChevronRight, Loader2,
   PenLine, StickyNote, ChevronDown, ChevronUp,
@@ -272,7 +273,7 @@ export default function SavedFunders() {
         notes,
       ]),
     ];
-    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = rows.map(r => r.map(v => cell(String(v))).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
