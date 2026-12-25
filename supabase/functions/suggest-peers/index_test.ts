@@ -26,6 +26,8 @@ async function ask(allowed: boolean | ((key: string) => boolean), token: string 
   const real = globalThis.fetch;
   const allowances: { p_key: string; p_limit: number }[] = [];
   const prompts: string[] = [];
+  const searches: string[] = [];
+  const states: (string | null)[] = [];
   globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.includes('/rpc/check_rate_limit')) {
@@ -39,6 +41,8 @@ async function ask(allowed: boolean | ((key: string) => boolean), token: string 
       return Response.json({ content: [{ text: '["after-school"]' }] });
     }
     assert(url.includes('/rest/v1/foundation_grants'), url);
+    searches.push(new URL(url).searchParams.get('purpose_words')!);
+    states.push(new URL(url).searchParams.get('grantee_state'));
     return Response.json([{ grantee_name: 'Robot Tutors', grantee_city: 'Boston', grantee_state: 'MA' }]);
   }) as typeof fetch;
   try {
@@ -47,7 +51,7 @@ async function ask(allowed: boolean | ((key: string) => boolean), token: string 
       headers: { 'cf-connecting-ip': '203.0.113.7', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
     }));
-    return { status: res.status, answer: await res.json(), allowances, prompts };
+    return { status: res.status, answer: await res.json(), allowances, prompts, searches, states };
   } finally {
     globalThis.fetch = real;
   }
@@ -90,4 +94,15 @@ Deno.test('the prompt quotes only so much of each field', async () => {
   const { prompts: [short] } = await ask(true, null, { mission: 'm', locationServed: 'l', budgetBand: 'b' });
   const { prompts: [prompt] } = await ask(true, null, { mission: long, locationServed: long, budgetBand: long });
   assertEquals(prompt.length - short.length, 4000 + 300 + 50 - 3);
+});
+
+Deno.test("grants are searched by the words of their purpose", async () => {
+  assertEquals((await ask(true, null)).searches, ['fts(simple).after <-> school:*']);
+  assertEquals((await ask(false, null)).searches, ['fts(simple).robotic:*', 'fts(simple).tutor:*']);
+});
+
+Deno.test('only grants in the state served are searched', async () => {
+  for (const [locationServed, state] of [['Boston, ma', 'eq.MA'], ['Massachusetts', 'eq.MA'], ['', null]]) {
+    assertEquals((await ask(true, null, { mission: 'robotics tutoring', locationServed })).states, [state]);
+  }
 });
