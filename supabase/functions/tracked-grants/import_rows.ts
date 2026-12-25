@@ -30,10 +30,13 @@ export const grantKey = (g: Identity) =>
 
 /**
  * Every key a grant in the project counts under. The site looks deadlines up
- * and changes them, so that includes the one it had, and none.
+ * and changes them, so that includes the one it had, and none. The link may be
+ * one that the lookup added, so then it includes no link too.
  */
-const keysOf = (g: Identity & { previous_deadline?: string | null }) =>
-  [g.deadline, g.previous_deadline ?? null, null].map((deadline) => grantKey({ ...g, deadline }));
+const keysOf = (g: Identity & { previous_deadline?: string | null; deadline_last_checked?: string | null }) =>
+  [g.deadline, g.previous_deadline ?? null, null].flatMap((deadline) =>
+    (g.deadline_last_checked ? [g.grant_url, null] : [g.grant_url]).map((grant_url) => grantKey({ ...g, deadline, grant_url }))
+  );
 
 const PAGE = 1000;
 
@@ -43,7 +46,7 @@ async function savedKeys(supabase: ReturnType<typeof adminClient>, projectId: st
   let after = "00000000-0000-0000-0000-000000000000";
   while (true) {
     const { data, error } = await supabase.from("tracked_grants")
-      .select("id, funder_name, grant_title, amount, deadline, previous_deadline, grant_url")
+      .select("id, funder_name, grant_title, amount, deadline, previous_deadline, grant_url, deadline_last_checked")
       .eq("project_id", projectId).gt("id", after).order("id").limit(PAGE);
     if (error) throw error;
     // deno-lint-ignore no-explicit-any

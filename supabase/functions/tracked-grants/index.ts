@@ -11,6 +11,7 @@ import { sanitiseError } from "../_shared/errors.ts";
 import { actorEmail, notify } from "../_shared/notify.ts";
 import { grantAccess, projectAccess } from "../_shared/project_access.ts";
 import { importRows, type NewGrant } from "./import_rows.ts";
+import { lookUpFunders } from "./look_up_funders.ts";
 
 const CORS_HEADERS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -26,99 +27,6 @@ function jsonResponse(req: Request, data: unknown, status = 200) {
 
 function errorResponse(req: Request, message: string, status = 400, extra: Record<string, unknown> = {}) {
   return jsonResponse(req, { error: message, ...extra }, status);
-}
-
-/**
- * Fire-and-forget: look up the funder's grant page URL and call
- * fetch-grant-deadline to auto-populate the deadline on a newly
- * tracked grant. Does NOT block the HTTP response.
- */
-function fireAndForgetDeadlineFetch(
-  supabase: ReturnType<typeof adminClient>,
-  insertedGrant: { id: string; funder_ein?: string | null; funder_name?: string; grant_url?: string | null },
-  token: string,
-) {
-  (async () => {
-    try {
-      // Look up the funder's grant page URL
-      const { data: funder } = await supabase
-        .from('funders')
-        .select('apply_url, discovered_apply_url, programs_url, website')
-        .eq('ein', insertedGrant.funder_ein)
-        .single();
-
-      const scrapeUrl = funder?.apply_url || funder?.discovered_apply_url || funder?.programs_url || funder?.website;
-      if (!scrapeUrl) return;
-
-      // Call fetch-grant-deadline
-      const resp = await fetch(
-        `${Deno.env.get('SUPABASE_URL')}/functions/v1/fetch-grant-deadline`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-          },
-          body: JSON.stringify({ url: scrapeUrl, funder_name: insertedGrant.funder_name }),
-        }
-      );
-
-      if (resp.ok) {
-        const result = await resp.json();
-        if (result.deadline) {
-          // One it isn't sure of is left for the person: with the page's address
-          // saved, Auto-fill shows it and asks. A date typed meanwhile stays.
-          const { error } = await supabase
-            .from('tracked_grants')
-            .update({
-              grant_url: insertedGrant.grant_url || scrapeUrl,
-              ...(result.sure ? { deadline: result.deadline, deadline_source: 'auto-scraped' } : {}),
-              deadline_confidence: result.confidence,
-              deadline_last_checked: new Date().toISOString(),
-            })
-            .eq('id', insertedGrant.id)
-            .is('deadline', null);
-          if (error) throw error;
-        }
-      }
-    } catch (err) {
-      console.error('[tracked-grants] auto-deadline-fetch failed:', err);
-    }
-  })();
-}
-
-/**
- * Fire-and-forget: trigger on-demand website lookup for a funder by EIN.
- * Calls the lookup-funder-website edge function internally.
- * Non-blocking — errors are logged but never surface to the caller.
- */
-function fireAndForgetWebsiteLookup(funderEin: string): void {
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!supabaseUrl || !serviceKey) return;
-
-  const url = `${supabaseUrl}/functions/v1/lookup-funder-website`;
-  fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: serviceKey,
-      Authorization: `Bearer ${serviceKey}`,
-    },
-    body: JSON.stringify({ funder_ein: funderEin }),
-  })
-    .then((res) => {
-      if (!res.ok) {
-        res.text().then((t) =>
-          console.error('[tracked-grants] website lookup non-fatal error:', res.status, t.slice(0, 200)),
-        );
-      } else {
-        console.log('[tracked-grants] website lookup triggered for EIN:', funderEin);
-      }
-    })
-    .catch((err) => {
-      console.error('[tracked-grants] website lookup fire-and-forget error:', err);
-    });
 }
 
 Deno.serve(async (req: Request) => {
@@ -287,21 +195,7 @@ Deno.serve(async (req: Request) => {
         });
         const { imported, skipped, errors } = await importRows(supabase, projectId, rows);
 
-        // Fire-and-forget: auto-fetch deadlines for all successfully imported grants
-        for (const grant of imported) {
-          if (grant.funder_ein && !grant.deadline) {
-            fireAndForgetDeadlineFetch(supabase, grant, token);
-          }
-        }
-
-        // Fire-and-forget: trigger website lookups for imported funders
-        const einsForWebsiteLookup = new Set<string>();
-        for (const grant of imported) {
-          if (grant.funder_ein) einsForWebsiteLookup.add(grant.funder_ein);
-        }
-        for (const ein of einsForWebsiteLookup) {
-          fireAndForgetWebsiteLookup(ein);
-        }
+        lookUpFunders(supabase, imported, token);
 
         return jsonResponse(req, { imported: imported.length, skipped, errors, total: body.rows.length });
       }
@@ -351,15 +245,7 @@ Deno.serve(async (req: Request) => {
       }).select('*, pipeline_statuses(name, slug, color, is_terminal)').single();
       if (error) return errorResponse(req, sanitiseError(error), 500, { stage });
 
-      // Fire-and-forget: auto-fetch deadline from funder's website
-      if (grant && funder_ein && !deadline) {
-        fireAndForgetDeadlineFetch(supabase, grant as any, token);
-      }
-
-      // Fire-and-forget: trigger website lookup for the newly tracked funder
-      if (funder_ein) {
-        fireAndForgetWebsiteLookup(funder_ein);
-      }
+      lookUpFunders(supabase, [grant], token);
 
       return jsonResponse(req, grant, 201);
     }

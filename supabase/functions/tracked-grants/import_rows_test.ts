@@ -71,6 +71,19 @@ Deno.test("a grant is still known after its deadline was looked up, or its link 
   assertEquals([imported.map((g) => g.deadline), skipped], [["2027-04-01"], 2]);
 });
 
+Deno.test("a grant is still known after the lookup added its link, but not when a person did", async () => {
+  const link = { grant_url: "https://acme.org/apply" };
+  const db = database([
+    grant({ grant_title: "Looked up", ...link, deadline: "2026-05-01", deadline_last_checked: "2026-01-01T00:00:00Z" }),
+    grant({ grant_title: "Typed", ...link, deadline_last_checked: null }),
+  ]);
+  const { imported } = await importRows(db.client, "p", [
+    grant({ grant_title: "Looked up" }), grant({ grant_title: "Looked up", ...link }),
+    grant({ grant_title: "Looked up", grant_url: "https://acme.org/other" }), grant({ grant_title: "Typed" }),
+  ]);
+  assertEquals(imported.map((g) => [g.grant_title, g.grant_url]), [["Looked up", "https://acme.org/other"], ["Typed", null]]);
+});
+
 Deno.test("a row without a deadline repeats one with a deadline, in the same batch or a later one", async () => {
   const dated = grant({ deadline: "2026-06-15" });
   assertEquals((await importRows(database().client, "p", [dated, grant()])).skipped, 1);
