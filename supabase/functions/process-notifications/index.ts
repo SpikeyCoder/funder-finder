@@ -90,12 +90,12 @@ if (!cronAuthorized(req, Deno.env.get('CRON_SECRET') || '')) {
 
 async function scheduleDeadlineReminders(supabase: any): Promise<number> {
   // Get all users with email enabled
-  const { data: prefs } = await supabase
+  const { data: prefs, error: prefsError } = await allRows(supabase
     .from('notification_preferences')
-    .select('user_id, deadline_reminders')
-    .eq('email_enabled', true);
+    .select('id, user_id, deadline_reminders')
+    .eq('email_enabled', true));
 
-  if (!prefs || prefs.length === 0) return 0;
+  if (prefsError) { sanitiseError(prefsError); return 0; }
 
   let scheduled = 0;
   const today = new Date();
@@ -176,13 +176,13 @@ const NEW_MATCH_MIN_SCORE = 70;
 const NEW_MATCH_MAX_LISTED = 5;
 
 async function scheduleNewMatchNotifications(supabase: any): Promise<number> {
-  const { data: prefs } = await supabase
+  const { data: prefs, error: prefsError } = await allRows(supabase
     .from('notification_preferences')
-    .select('user_id, realtime_matches')
+    .select('id, user_id, realtime_matches')
     .eq('email_enabled', true)
-    .eq('realtime_matches', true);
+    .eq('realtime_matches', true));
 
-  if (!prefs || prefs.length === 0) return 0;
+  if (prefsError) { sanitiseError(prefsError); return 0; }
 
   let scheduled = 0;
 
@@ -265,12 +265,12 @@ async function scheduleNewMatchNotifications(supabase: any): Promise<number> {
 }
 
 async function scheduleTaskReminders(supabase: any): Promise<number> {
-  const { data: prefs } = await supabase
+  const { data: prefs, error: prefsError } = await allRows(supabase
     .from('notification_preferences')
-    .select('user_id, task_reminders')
-    .eq('email_enabled', true);
+    .select('id, user_id, task_reminders')
+    .eq('email_enabled', true));
 
-  if (!prefs || prefs.length === 0) return 0;
+  if (prefsError) { sanitiseError(prefsError); return 0; }
 
   let scheduled = 0;
   const today = new Date();

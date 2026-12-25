@@ -22,3 +22,7 @@ export async function allRows(query: any): Promise<{ data: any[]; error: unknown
 export const newestFirst = (column: string) =>
   // deno-lint-ignore no-explicit-any
   (a: any, b: any) => Date.parse(b[column]) - Date.parse(a[column]);
+
+/** Soonest due first, and those without a date last. */
+export const soonestDue = (a: { due_date: string | null }, b: { due_date: string | null }) =>
+  (a.due_date ?? "9999-12-31").localeCompare(b.due_date ?? "9999-12-31");

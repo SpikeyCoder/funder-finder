@@ -3,7 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { Loader, Download, TrendingUp, Clock, DollarSign, Target, Award, AlertTriangle, Filter, ArrowUpDown, ArrowUp, ArrowDown, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getEdgeFunctionHeaders } from '../lib/supabase';
-import GrantsNotLoaded from '../components/GrantsNotLoaded';
+import NotLoaded from '../components/NotLoaded';
 import ShowMore, { ROWS_AT_ONCE } from '../components/ShowMore';
 import ScrollRegion from '../components/ScrollRegion';
 import StatusPill from '../components/StatusPill';
@@ -148,7 +148,7 @@ export default function PortfolioPage() {
             </button>
           </div>
 
-          {failed && <GrantsNotLoaded onRetry={loadPortfolio} />}
+          {failed && <NotLoaded what="grants" onRetry={loadPortfolio} />}
 
           {/* Metrics Cards */}
           {metrics && (

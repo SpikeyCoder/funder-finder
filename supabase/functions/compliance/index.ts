@@ -1,6 +1,7 @@
 import { sanitiseError } from '../_shared/errors.ts';
 // Phase 4: Compliance requirement CRUD
 // MIGRATED TO LOCAL JWT AUTH: Uses auth.ts (local JWT decode + service-role client)
+import { allRows, soonestDue } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient } from "../_shared/auth.ts";
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
@@ -32,12 +33,12 @@ Deno.serve(async (req: Request) => {
       if (grantId) query = query.eq('tracked_grant_id', grantId);
       if (projectId) query = query.eq('project_id', projectId);
 
-      const { data, error } = await query.order('due_date', { ascending: true });
+      const { data, error } = await allRows(query);
       if (error) throw error;
 
       // Mark overdue items: late from the day after it was due
       const today = new Date().toISOString().slice(0, 10);
-      const enriched = (data || []).map(r => ({
+      const enriched = data.sort(soonestDue).map(r => ({
         ...r,
         is_overdue: r.due_date && r.due_date < today && !['submitted', 'approved'].includes(r.status),
       }));
