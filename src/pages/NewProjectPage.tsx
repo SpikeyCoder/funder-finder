@@ -4,12 +4,9 @@ import { ChevronRight, ChevronLeft, X, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
-import { SUPABASE_URL } from '../lib/supabaseProject';
 import { safeSession } from '../lib/safeStorage';
-import { NTEE_CATEGORIES, fieldOfWorkLabel, projectMission } from '../lib/nteeCategories';
-import { saveMatches } from '../lib/projectMatches';
-
-const MATCH_FUNDERS_URL = `${SUPABASE_URL}/functions/v1/match-funders`;
+import { NTEE_CATEGORIES, fieldOfWorkLabel } from '../lib/nteeCategories';
+import { updateMatches } from '../lib/updateMatches';
 
 interface SearchCriteria {
   locations: string[];
@@ -219,35 +216,14 @@ export default function NewProjectPage() {
       if (insertError) throw insertError;
 
       // Trigger match computation and store results
-      let matchesFailed = false;
       try {
         const headers = await getEdgeFunctionHeaders();
-        const matchRes = await fetch(MATCH_FUNDERS_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify({
-            mission: projectMission({
-              name: form.name,
-              description: form.description,
-              fields: form.search_criteria.fields_of_work,
-              keywords: form.search_criteria.keywords,
-            }),
-            locationServed: form.search_criteria.locations.join(', ') || undefined,
-            budgetBand: form.search_criteria.min_grant_size
-              ? `${form.search_criteria.min_grant_size}-${form.search_criteria.max_grant_size || ''}`
-              : undefined,
-          }),
-        });
-
-        if (!matchRes.ok) throw new Error(`Match computation failed (${matchRes.status})`);
-        const matchData = await matchRes.json();
-        await saveMatches(supabase, data.id, Array.isArray(matchData.results) ? matchData.results : []);
+        await updateMatches(supabase, data, headers);
       } catch (matchErr) {
-        matchesFailed = true;
         console.warn('Match computation failed (non-blocking):', matchErr);
       }
 
-      navigate(`/projects/${data.id}`, { state: { matchesFailed } });
+      navigate(`/projects/${data.id}`);
     } catch (err: any) {
       console.error('Error creating project:', err);
       const msg = err?.message || err?.error_description || 'Unknown error';

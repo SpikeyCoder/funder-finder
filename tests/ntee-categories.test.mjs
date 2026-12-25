@@ -33,12 +33,11 @@ test('fields and keywords stand in for a missing description, and are never sent
   assert.equal(projectMission({ ...project, description: ' Tutoring for kids ' }), 'Tutoring for kids');
   assert.equal(projectMission({ ...project, description: ' ' }), 'Reading club, Education, mentoring, STEM');
   assert.equal(projectMission({ name: 'Reading club', description: null, fields: null, keywords: null }), 'Reading club');
-  for (const page of ['NewProjectPage', 'ProjectWorkspace', 'ConversationalProjectSetup']) {
+  // What the search sends is tested in update-matches.test.mjs: each page goes through it
+  for (const page of ['NewProjectPage', 'ProjectWorkspace', 'ConversationalProjectSetup', 'OnboardingPage']) {
     const source = readFileSync(new URL(`../src/pages/${page}.tsx`, import.meta.url), 'utf8');
-    const call = source.slice(source.indexOf('fetch(MATCH_FUNDERS_URL'));
-    const body = call.slice(0, call.search(/^\s*\}\);$/m));
-    assert.match(body, /mission: projectMission\(/, page);
-    assert.doesNotMatch(body.replace(/projectMission\(\{.*?\}\)/s, ''), /keywords/, page);
+    assert.match(source, /updateMatches\(/, page);
+    assert.doesNotMatch(source, /v1\/match-funders/, page);
   }
 });
 
