@@ -278,6 +278,9 @@ export default function MyTasksPage() {
                       </datalist>
                     </div>
                   </div>
+                  {formAssignee.trim() && (
+                    <p className="text-xs text-gray-400">If they can&rsquo;t open the project, we email them your address and the due date 3 days and 1 day before.</p>
+                  )}
                   {createError && <p className="text-sm text-red-400">{createError}</p>}
                   <div className="flex items-center gap-3">
                     <button onClick={handleCreateTask} disabled={creating}

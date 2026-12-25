@@ -11,7 +11,6 @@ const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 import { allRows } from "../_shared/all_rows.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cronAuthorized } from "../_shared/cron_auth.ts";
-import { isEmailAddress } from "../_shared/email_text.ts";
 
 const CORS_HEADERS_OPTS = { methods: "POST, OPTIONS" } as const;
 function CORS_HEADERS(req: Request | null = null): Record<string, string> {
@@ -56,7 +55,6 @@ if (!cronAuthorized(req, Deno.env.get('CRON_SECRET') || '')) {
 
     const deadlineReminders = await scheduleDeadlineReminders(supabase);
     const taskReminders = await scheduleTaskReminders(supabase);
-    const externalReminders = await scheduleExternalAssigneeReminders(supabase);
     // FM-IC-NTF-002 (consolidated from PR #21): re-scrape funder URLs first
     // so any deadline changes get written to tracked_grants. The track_deadline
     // _change DB trigger captures previous_deadline, and the existing
@@ -67,7 +65,6 @@ if (!cronAuthorized(req, Deno.env.get('CRON_SECRET') || '')) {
     return jsonResponse(req, {
       deadline_reminders_scheduled: deadlineReminders,
       task_reminders_scheduled: taskReminders,
-      external_assignee_reminders: externalReminders,
       deadlines_synced_from_urls: deadlinesSynced,
       deadline_changes_detected: deadlineChanges,
     });
@@ -205,83 +202,6 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
     }
   }
 
-  return scheduled;
-}
-
-// How many people outside FunderMatch one account's tasks can remind in a day
-const EXTERNAL_PER_DAY = 10;
-
-// Send task reminders by address to assignees who can't open the project, such
-// as a partner on the team who wasn't given it. Those who can get their own, as
-// they chose in Settings, and those who once could get none. These carry no text the user typed.
-async function scheduleExternalAssigneeReminders(supabase: any): Promise<number> {
-  let scheduled = 0;
-  const today = new Date();
-
-  const { data: tasks, error } = await allRows(supabase
-    .from('tasks')
-    .select('id, user_id, due_date, assignee_email, project_id')
-    .neq('status', 'done')
-    .not('due_date', 'is', null)
-    .not('assignee_email', 'is', null)
-    .is('assignee_user_id', null)
-    .eq('assignee_was_teammate', false));
-
-  if (error) { sanitiseError(error); return 0; }
-
-  for (const task of tasks) {
-    if (!isEmailAddress(task.assignee_email)) continue;
-    const dueDate = new Date(task.due_date);
-    const daysUntil = Math.ceil((dueDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-    if (daysUntil < 0 || ![3, 1].includes(daysUntil)) continue;
-
-    const { data: existing, error: existingError } = await supabase
-      .from('notification_queue')
-      .select('id')
-      .eq('email', task.assignee_email)
-      .eq('type', 'task_reminder')
-      .filter('payload->>task_id', 'eq', task.id)
-      .filter('payload->>due_date', 'eq', task.due_date)
-      .filter('payload->>days_until', 'eq', String(daysUntil))
-      .limit(1);
-    if (existingError) {
-      console.error('[external reminders] lookup error for task', task.id, existingError.message);
-      continue;
-    }
-
-    if (existing && existing.length > 0) continue;
-
-    const { count, error: countError } = await supabase
-      .from('notification_queue')
-      .select('id', { count: 'exact', head: true })
-      .is('user_id', null)
-      .eq('payload->>assigned_by', task.user_id)
-      .gte('created_at', `${today.toISOString().slice(0, 10)}T00:00:00Z`);
-    if (countError) {
-      console.error('[external reminders] count error for task', task.id, countError.message);
-      continue;
-    }
-    if ((count ?? 0) >= EXTERNAL_PER_DAY) {
-      console.warn('[external reminders] daily limit reached, skipped task', task.id);
-      continue;
-    }
-
-    await supabase.from('notification_queue').insert({
-      user_id: null,
-      email: task.assignee_email,
-      type: 'task_reminder',
-      payload: {
-        task_id: task.id,
-        assigned_by: task.user_id,
-        task_title: 'A FunderMatch user assigned you a task',
-        due_date: task.due_date,
-        days_until: daysUntil,
-        link: `https://fundermatch.org/projects/${task.project_id}/tracker`,
-      },
-      scheduled_for: new Date().toISOString(),
-    });
-    scheduled++;
-  }
   return scheduled;
 }
 

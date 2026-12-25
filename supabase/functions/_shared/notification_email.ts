@@ -53,6 +53,21 @@ export function notificationEmail(type: string, payload: any): { subject: string
         }),
       };
     }
+    // To someone who can't open the project, so it doesn't say what the task is
+    case 'address_reminder': {
+      const when = inDays(payload.days_until);
+      return {
+        subject: `[FunderMatch] You have a task due ${when}`,
+        html: emailLayout({
+          label: `Task due ${when}`,
+          title: 'You have a task due',
+          text: [`${payload.by} gave you a task in a project on FunderMatch, which helps nonprofits find and track grants. Ask them for the details.`],
+          details: [['Due', day(payload.due_date)]],
+          button: { text: 'About FunderMatch', link: 'https://fundermatch.org/' },
+          footer: "You're getting this because your address is on the task. If you don't know this person, you can ignore it.",
+        }),
+      };
+    }
     case 'task_assignment':
       return {
         subject: `[FunderMatch] Task assigned: ${payload.task_title}`,
