@@ -58,3 +58,18 @@ Deno.test("an edit leaves a requirement on its grant", async () => {
   assertEquals(status, 200);
   assertEquals(Object.keys(saved).sort(), ["completed_at", "status", "title", "updated_at"]);
 });
+
+Deno.test("a requirement that couldn't be removed is reported", async () => {
+  const removal = async (status: number) => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response(status === 204 ? null : '{"message":"x"}', { status }));
+    try {
+      const res = await handler(new Request("http://fn.test/?id=r", { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }));
+      await res.body?.cancel();
+      return res.status;
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+  assertEquals([await removal(204), await removal(500)], [200, 500]);
+});
