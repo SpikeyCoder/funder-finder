@@ -63,7 +63,7 @@ async function restPatch(
   }
 }
 
-/* ─── Claude lookup (copied from backfill-funder-websites) ─── */
+/* ─── Claude lookup ─── */
 
 const SYSTEM_PROMPT = [
   'You are a research assistant that finds official websites for US nonprofit',
