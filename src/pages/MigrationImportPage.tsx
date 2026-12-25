@@ -240,12 +240,8 @@ export default function MigrationImportPage() {
         const funderId = matchedFunder?.id ?? `imported-${rec.source}-${Date.now()}-${i}`;
         const isExisting = existingSavedIds.has(funderId);
 
-        // Conflict resolution
-        if (isExisting && conflictStrategy === 'skip') {
-          skipped++;
-          setImportProgress(p => ({ ...p, skipped: p.skipped + 1 }));
-          continue;
-        }
+        const skipExisting = isExisting && conflictStrategy === 'skip';
+        let written = false;
 
         // Build funder_data JSONB for saved_funders
         const funderData = {
@@ -267,9 +263,9 @@ export default function MigrationImportPage() {
         };
 
         // Import to saved funders
-        if (importTarget === 'saved_funders' || importTarget === 'both') {
-          if (isExisting && conflictStrategy === 'overwrite') {
-            await supabase
+        if ((importTarget === 'saved_funders' || importTarget === 'both') && !skipExisting) {
+          const { error } = isExisting && conflictStrategy === 'overwrite'
+            ? await supabase
               .from('saved_funders')
               .update({
                 funder_data: funderData,
@@ -277,9 +273,8 @@ export default function MigrationImportPage() {
                 notes: rec.notes || null,
               })
               .eq('user_id', user.id)
-              .eq('funder_id', funderId);
-          } else {
-            await supabase
+              .eq('funder_id', funderId)
+            : await supabase
               .from('saved_funders')
               .upsert({
                 user_id: user.id,
@@ -288,12 +283,15 @@ export default function MigrationImportPage() {
                 status: rec.status,
                 notes: rec.notes || null,
               }, { onConflict: 'user_id,funder_id' });
-          }
+          if (error) throw error;
+          written = true;
         }
 
-        // Import to tracked grants (pipeline)
-        if ((importTarget === 'tracked_grants' || importTarget === 'both') && selectedProjectId && defaultStatusId) {
-          await supabase
+        // Import to tracked grants (pipeline). A project tracks each EIN once,
+        // which the database enforces; without an EIN, go by the saved funder.
+        if ((importTarget === 'tracked_grants' || importTarget === 'both') && selectedProjectId && defaultStatusId
+          && (rec.ein || !skipExisting)) {
+          const { error } = await supabase
             .from('tracked_grants')
             .insert({
               project_id: selectedProjectId,
@@ -309,10 +307,23 @@ export default function MigrationImportPage() {
               source: `import:${rec.source}`,
               is_external: true,
             });
+          const alreadyTracked = error?.code === '23505';
+          if (error && !alreadyTracked && !written) throw error;
+          if (!error) written = true;
+          else if (!alreadyTracked || conflictStrategy !== 'skip') {
+            const why = alreadyTracked ? ', which already has a grant from this funder.' : `: ${error.message}`;
+            errorDetails.push(`Row ${i + 1} (${rec.funderName}): not added to the pipeline${why}`);
+          }
+        }
+
+        existingSavedIds.add(funderId);
+        if (!written) {
+          skipped++;
+          setImportProgress(p => ({ ...p, skipped: p.skipped + 1 }));
+          continue;
         }
 
         imported++;
-        existingSavedIds.add(funderId);
         setImportProgress(p => ({ ...p, imported: p.imported + 1 }));
       } catch (e: any) {
         errors++;
@@ -753,7 +764,7 @@ export default function MigrationImportPage() {
             {/* Error details */}
             {importErrors.length > 0 && (
               <div className="p-4 bg-red-900/20 border border-red-800 rounded-lg">
-                <p className="text-sm text-red-300 font-medium mb-2">Import errors:</p>
+                <p className="text-sm text-red-300 font-medium mb-2">Not imported:</p>
                 <div className="max-h-40 overflow-y-auto space-y-1">
                   {importErrors.map((e, i) => (
                     <p key={i} className="text-xs text-red-400">{e}</p>

@@ -2,6 +2,7 @@ import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
 import { sanitiseError } from '../_shared/errors.ts';
 import { authFromRequest, statusForAuthError } from '../_shared/auth.ts';
 import { ipRateLimit } from '../_shared/rate_limit.ts';
+import { formatEin } from '../_shared/ein.ts';
 
 /**
  * lookup-funder-website — On-demand website lookup for a single funder.

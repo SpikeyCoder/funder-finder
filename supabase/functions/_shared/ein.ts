@@ -14,6 +14,11 @@ export function padEin(ein: string | number): string {
   return String(ein).replace(/\D/g, "").padStart(9, "0");
 }
 
+/** The usual written form, "06-2618866". */
+export function formatEin(ein: string | number): string {
+  return padEin(ein).replace(/^(\d{2})/, "$1-");
+}
+
 /** Both stored forms of an EIN (zero-padded and unpadded), for an `in.(…)` match. */
 export function einVariants(digits: string): string[] {
   return [...new Set([digits.padStart(9, "0"), digits.replace(/^0+/, "")])].filter(Boolean);
