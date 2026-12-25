@@ -14,6 +14,7 @@ import { formatEin } from '../_shared/ein.ts';
  * POST body: { "funder_ein": "123456789" }
  * Response:  { "url": "https://...", "confidence": "high", "source": "claude" }
  *         or { "url": null, "confidence": "none" }
+ * A lookup that fails returns 500 and is not recorded, so it can run again.
  *
  * verify_jwt = true (Supabase gateway), plus authFromRequest() defence-in-depth
  * decodes the JWT locally and rejects anonymous tokens.
@@ -110,18 +111,15 @@ async function callClaude(
     'x-api-key': ANTHROPIC_KEY,
     'anthropic-version': '2023-06-01',
   };
-  if (useWebSearch) {
-    headers['anthropic-beta'] = 'web-search-2025-03-05';
-  }
 
   const body: Record<string, unknown> = {
     model: 'claude-haiku-4-5-20251001',
-    max_tokens: 300,
+    max_tokens: useWebSearch ? 1024 : 300,
     system,
     messages: [{ role: 'user', content: userMessage }],
   };
   if (useWebSearch) {
-    body.tools = [{ type: 'web_search', name: 'web_search', max_uses: 3 }];
+    body.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }];
   }
 
   const resp = await fetch('https://api.anthropic.com/v1/messages', {
@@ -136,17 +134,54 @@ async function callClaude(
   }
 
   const data = await resp.json();
-  const textBlocks = (data.content || []).filter((b: any) => b.type === 'text');
-  const text = textBlocks.length > 0 ? textBlocks[textBlocks.length - 1].text.trim() : '';
-  const cleaned = text.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '').trim();
+  const answer = answerFrom(data);
 
-  try {
-    const parsed = JSON.parse(cleaned);
-    return { url: parsed.url || null, confidence: parsed.confidence || 'none' };
-  } catch {
-    console.error('[lookup-funder-website] Failed to parse Claude response:', cleaned.slice(0, 200));
-    return { url: null, confidence: 'none' };
+  // A search that broke, or whose reply was cut off, says nothing about
+  // whether the funder has a website. Fail, so it isn't recorded as checked.
+  if (useWebSearch && !answer?.url) {
+    const failed = searchError(data);
+    if (failed) throw new Error('Web search failed: ' + failed);
+    if (!answer && data.stop_reason !== 'end_turn') {
+      throw new Error('Claude stopped early: ' + data.stop_reason);
+    }
   }
+  return answer ?? { url: null, confidence: 'none' };
+}
+
+/**
+ * The last `{"url": ...}` object in the reply. Claude may write around it, and
+ * a reply that cites search results is split across several text blocks.
+ */
+function answerFrom(data: any): { url: string | null; confidence: string } | null {
+  const text = (data.content || [])
+    .filter((b: any) => b.type === 'text')
+    .map((b: any) => b.text)
+    .join('');
+  const found = text.match(/\{[^{}]*"url"[^{}]*\}/g);
+  if (!found) return null;
+  try {
+    const parsed = JSON.parse(found[found.length - 1]);
+    // Only an answer Claude is fairly sure of counts
+    const sure = parsed.confidence === 'high' || parsed.confidence === 'medium';
+    return { url: sure ? webAddress(parsed.url) : null, confidence: parsed.confidence || 'none' };
+  } catch {
+    return null;
+  }
+}
+
+/** `url` as an http(s) address, or null. Claude sometimes leaves the https:// out. */
+function webAddress(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  const full = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(url) ? 'https://' + url : url;
+  return /^https?:\/\//i.test(full) && URL.canParse(full) ? full : null;
+}
+
+/** Why a search failed, if one did. Reaching `max_uses` isn't a failure. */
+function searchError(data: any): string | null {
+  const codes = (data.content || [])
+    .filter((b: any) => b.type === 'web_search_tool_result')
+    .map((b: any) => b.content?.error_code);
+  return codes.find((code: any) => code && code !== 'max_uses_exceeded') ?? null;
 }
 
 interface LookupResult {
@@ -172,31 +207,23 @@ async function lookupWebsite(
     false,
   );
 
-  if (step1.url && (step1.confidence === 'high' || step1.confidence === 'medium')) {
+  if (step1.url) {
     return { url: step1.url, confidence: step1.confidence as LookupResult['confidence'], source: 'claude' };
   }
 
   // Step 2: Claude with web search (more thorough, slightly slower)
   console.log('[lookup-funder-website] Claude training returned ' + step1.confidence + ' for "' + name + '", trying web search');
-  try {
-    const step2 = await callClaude(
-      WEB_SEARCH_PROMPT,
-      'Find the official website for this nonprofit foundation: ' + name + locationHint + einHint,
-      true,
-    );
+  const step2 = await callClaude(
+    WEB_SEARCH_PROMPT,
+    'Find the official website for this nonprofit foundation: ' + name + locationHint + einHint,
+    true,
+  );
 
-    if (step2.url) {
-      return {
-        url: step2.url,
-        confidence: step2.confidence as LookupResult['confidence'],
-        source: 'web-search',
-      };
-    }
-  } catch (err) {
-    console.error('[lookup-funder-website] Web search fallback error for "' + name + '":', err);
-  }
-
-  return { url: null, confidence: 'none', source: 'claude' };
+  return {
+    url: step2.url,
+    confidence: step2.confidence as LookupResult['confidence'],
+    source: 'web-search',
+  };
 }
 
 /* ─── Main handler ─── */
@@ -301,7 +328,7 @@ Deno.serve(async (req) => {
     // Write results back to the funders table
     const now = new Date().toISOString();
     const patch: Record<string, unknown> = { website_last_checked: now };
-    if (result.url && (result.confidence === 'high' || result.confidence === 'medium')) {
+    if (result.url) {
       patch.website = result.url;
     }
 
@@ -321,9 +348,7 @@ Deno.serve(async (req) => {
 
     return new Response(
       JSON.stringify({
-        url: result.url && (result.confidence === 'high' || result.confidence === 'medium')
-          ? result.url
-          : null,
+        url: result.url,
         confidence: result.confidence,
         source: result.source,
       }),

@@ -157,7 +157,7 @@ export default function FunderDetail() {
         if (!res.ok) return;
         const data = await res.json();
         if (!cancelled && data.url) {
-          setFunder(prev => prev ? { ...prev, website: data.url } : prev);
+          setFunder(prev => prev ? { ...prev, website: data.url, website_last_checked: undefined } : prev);
         }
       } catch {
         // Non-critical — silently ignore errors
@@ -165,6 +165,18 @@ export default function FunderDetail() {
     })();
     return () => { cancelled = true; };
   }, [funder?.id, funder?.website, funder?.foundation_ein]);
+
+  // A funder passed in by another page doesn't say where its website came from
+  useEffect(() => {
+    if (!funder?.website || funder.website_last_checked !== undefined) return;
+    let cancelled = false;
+    fetchFunderByEin(funder.id)
+      .then(data => {
+        if (!cancelled) setFunder(prev => prev ? { ...prev, website_last_checked: data?.website_last_checked ?? null } : prev);
+      })
+      .catch(() => { /* the note is left out */ });
+    return () => { cancelled = true; };
+  }, [funder?.id, funder?.website, funder?.website_last_checked]);
 
   // Fetch similar funders (peers)
   useEffect(() => {
@@ -891,16 +903,23 @@ export default function FunderDetail() {
               )}
 
               {funder.website ? (
-                <div className="flex items-center gap-3">
-                  <Globe size={18} className="text-gray-400" />
-                  <a
-                    href={funder.website.startsWith('http') ? funder.website : `https://${funder.website}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-400 hover:underline break-all"
-                  >
-                    {funder.website} ↗
-                  </a>
+                <div className="flex items-start gap-3">
+                  <Globe size={18} className="text-gray-400 mt-1 shrink-0" />
+                  <div>
+                    <a
+                      href={funder.website.startsWith('http') ? funder.website : `https://${funder.website}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-blue-400 hover:underline break-all"
+                    >
+                      {funder.website} ↗
+                    </a>
+                    {funder.website_last_checked && (
+                      <p className="text-gray-400 text-sm">
+                        Found automatically. Check that it belongs to this funder before you send anything.
+                      </p>
+                    )}
+                  </div>
                 </div>
               ) : null}
             </div>

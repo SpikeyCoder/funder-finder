@@ -28,6 +28,8 @@ export interface Funder {
   city: string | null;
   state: string | null;
   website: string | null;
+  // Set when the website lookup has run: a website beside it is one the lookup found
+  website_last_checked?: string | null;
   total_giving: number | null;
   asset_amount: number | null;
   grant_range_min: number | null;
