@@ -53,6 +53,16 @@ test('saved again with a change, updates only what changed in that project', asy
   assert.deepEqual(calls[0].sent, { description: 'Hot meals', budget_min: null, budget_max: null });
 });
 
+test('a project deleted since is created again', async () => {
+  const sent = [];
+  const supabase = createClient('https://db.example', 'key', { global: { fetch: async (_url, { method, body }) => {
+    sent.push(method);
+    return method === 'PATCH' ? Response.json([]) : Response.json({ id: 'p2', ...JSON.parse(body) });
+  } } });
+  assert.equal((await saveFirstProject(supabase, 'u1', { ...form, name: 'Rides' }, saved)).id, 'p2');
+  assert.deepEqual(sent, ['PATCH', 'POST']);
+});
+
 test('the form for a saved project saves nothing back, even when the project holds more than it shows', async () => {
   const { supabase, calls } = database();
   const fuller = { ...saved, fields_of_work: ['K', 'P'], budget_min: 1000, budget_max: 90000 };

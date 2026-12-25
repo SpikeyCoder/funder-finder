@@ -60,7 +60,8 @@ export async function saveFirstProject(
   );
   if (Object.keys(changed).length === 0) return saved;
   const { data, error } = await supabase
-    .from('projects').update(changed).eq('id', saved.id).select().single();
+    .from('projects').update(changed).eq('id', saved.id).select().maybeSingle();
   if (error) throw error;
-  return data;
+  // Deleted since, in another tab
+  return data ?? saveFirstProject(supabase, userId, form, null);
 }

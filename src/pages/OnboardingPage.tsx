@@ -58,8 +58,8 @@ export default function OnboardingPage() {
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   // The project this step already created: null if none, undefined until known
   const firstProject = useRef<SearchableProject | null | undefined>(undefined);
-  // Whether the server has recorded it, which is how it's found after a reload
-  const firstProjectRecorded = useRef(false);
+  // The id the server has recorded for it, which is how it's found after a reload
+  const recordedProjectId = useRef<string | null>(null);
 
   const FIELDS_OF_WORK_OPTIONS: string[] = [
     'Arts & Culture',
@@ -101,7 +101,7 @@ export default function OnboardingPage() {
     if (firstProject.current !== undefined) return;
     firstProject.current = project;
     if (!project) return;
-    firstProjectRecorded.current = true;
+    recordedProjectId.current = project.id;
     const form = formFor(project);
     setProjectName(form.name);
     setProjectDescription(form.description);
@@ -212,7 +212,7 @@ export default function OnboardingPage() {
           .catch((err) => console.warn('Match computation failed (non-blocking):', err));
       }
 
-      if (!firstProjectRecorded.current) {
+      if (recordedProjectId.current !== data.id) {
         try {
           const headers = await getEdgeFunctionHeaders();
           const res = await fetch(ONBOARDING_URL, {
@@ -221,7 +221,7 @@ export default function OnboardingPage() {
             body: JSON.stringify({ first_project_id: data.id }),
           });
           if (!res.ok) throw new Error(`Onboarding answered ${res.status}`);
-          firstProjectRecorded.current = true;
+          recordedProjectId.current = data.id;
         } catch (progressErr) {
           // Non-blocking: the project is saved, and this is tried again if
           // the user comes back to this step.

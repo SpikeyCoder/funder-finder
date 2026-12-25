@@ -7,6 +7,7 @@ import { supabase, getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
 import DraftText from '../components/DraftText';
 import ShareLinksDialog from '../components/ShareLinksDialog';
+import DeleteProjectDialog from '../components/DeleteProjectDialog';
 import { draftSaver, type SaveState } from '../lib/draftSaver';
 import { isPast, localDay, showDay } from '../lib/day';
 import { plainDraft } from '../lib/draftText';
@@ -204,6 +205,8 @@ export default function ProjectWorkspace() {
 
   // Share link
   const [showShareDialog, setShowShareDialog] = useState(false);
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const closeDeleteDialog = useCallback(() => setShowDeleteDialog(false), []);
 
   // AI Draft
   const [aiDraft, setAiDraft] = useState<string | null>(null);
@@ -2010,6 +2013,15 @@ export default function ProjectWorkspace() {
                 <Save size={18} />
                 {saving ? 'Saving...' : 'Save Changes'}
               </button>
+
+              <div className="border-t border-[#30363d] pt-6">
+                <h2 className="text-lg font-semibold mb-1">Delete this project</h2>
+                <p className="text-sm text-gray-400 mb-4">Removes the project and everything tracked in it, for good.</p>
+                <button onClick={() => setShowDeleteDialog(true)} disabled={saving}
+                  className="flex items-center gap-2 px-4 py-2 border border-red-600/60 hover:bg-red-600/10 disabled:opacity-50 text-red-400 rounded-lg text-sm font-medium transition-colors">
+                  <Trash2 size={16} /> Delete project
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -2618,6 +2630,9 @@ export default function ProjectWorkspace() {
       )}
 
       {showShareDialog && id && <ShareLinksDialog projectId={id} onClose={() => setShowShareDialog(false)} />}
+      {showDeleteDialog && project && (
+        <DeleteProjectDialog project={project} onClose={closeDeleteDialog} onDeleted={() => navigate('/dashboard', { replace: true })} />
+      )}
     </>
   );
 }
