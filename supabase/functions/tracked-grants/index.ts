@@ -36,6 +36,7 @@ function errorResponse(req: Request, message: string, status = 400, extra: Recor
 function fireAndForgetDeadlineFetch(
   supabase: ReturnType<typeof adminClient>,
   insertedGrant: { id: string; funder_ein?: string | null; funder_name?: string; grant_url?: string | null },
+  token: string,
 ) {
   (async () => {
     try {
@@ -56,7 +57,7 @@ function fireAndForgetDeadlineFetch(
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+            'Authorization': `Bearer ${token}`,
           },
           body: JSON.stringify({ url: scrapeUrl, funder_name: insertedGrant.funder_name }),
         }
@@ -65,16 +66,19 @@ function fireAndForgetDeadlineFetch(
       if (resp.ok) {
         const result = await resp.json();
         if (result.deadline) {
-          await supabase
+          // One it isn't sure of is left for the person: with the page's address
+          // saved, Auto-fill shows it and asks. A date typed meanwhile stays.
+          const { error } = await supabase
             .from('tracked_grants')
             .update({
-              deadline: result.deadline,
               grant_url: insertedGrant.grant_url || scrapeUrl,
-              deadline_source: 'auto-scraped',
-              deadline_confidence: result.confidence || 'medium',
+              ...(result.sure ? { deadline: result.deadline, deadline_source: 'auto-scraped' } : {}),
+              deadline_confidence: result.confidence,
               deadline_last_checked: new Date().toISOString(),
             })
-            .eq('id', insertedGrant.id);
+            .eq('id', insertedGrant.id)
+            .is('deadline', null);
+          if (error) throw error;
         }
       }
     } catch (err) {
@@ -286,7 +290,7 @@ Deno.serve(async (req: Request) => {
         // Fire-and-forget: auto-fetch deadlines for all successfully imported grants
         for (const grant of imported) {
           if (grant.funder_ein && !grant.deadline) {
-            fireAndForgetDeadlineFetch(supabase, grant);
+            fireAndForgetDeadlineFetch(supabase, grant, token);
           }
         }
 
@@ -349,7 +353,7 @@ Deno.serve(async (req: Request) => {
 
       // Fire-and-forget: auto-fetch deadline from funder's website
       if (grant && funder_ein && !deadline) {
-        fireAndForgetDeadlineFetch(supabase, grant as any);
+        fireAndForgetDeadlineFetch(supabase, grant as any, token);
       }
 
       // Fire-and-forget: trigger website lookup for the newly tracked funder

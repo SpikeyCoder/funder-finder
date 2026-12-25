@@ -179,6 +179,8 @@ export default function ProjectWorkspace() {
   // Deadline auto-fill
   const [fetchingDeadline, setFetchingDeadline] = useState(false);
   const [deadlineFetchNote, setDeadlineFetchNote] = useState<string | null>(null);
+  // A deadline the lookup isn't sure of, for the person to accept
+  const [suggestedDeadline, setSuggestedDeadline] = useState<string | null>(null);
 
   // External grant modal
   const [addGrantOpen, setAddGrantOpen] = useState(false);
@@ -587,14 +589,31 @@ export default function ProjectWorkspace() {
     });
   };
 
+  const saveDeadline = async (grantId: string, deadline: string) => {
+    const key = `deadline:${grantId}`;
+    markSaved(key);
+    const saved = await handleUpdateGrant(grantId, { deadline });
+    if (saved) setSelectedGrant(prev => prev?.id === grantId ? { ...prev, deadline } : prev);
+    else markUnsaved(key, grantId, 'The deadline');
+    return saved;
+  };
+
+  const acceptDeadline = async (grantId: string, deadline: string) => {
+    setDeadlineFetchNote(null);
+    // It stays until it is saved, unless another lookup has replaced it
+    if (await saveDeadline(grantId, deadline) && openGrantId.current === grantId) {
+      setSuggestedDeadline(prev => prev === deadline ? null : prev);
+    }
+  };
+
   // Auto-fill deadline from funder website
   const autoFillDeadline = async () => {
     if (!selectedGrant?.grant_url || fetchingDeadline) return;
     const showNote = (note: string) => { if (openGrantId.current === selectedGrant.id) setDeadlineFetchNote(note); };
     setFetchingDeadline(true);
     setDeadlineFetchNote(null);
-    const key = `deadline:${selectedGrant.id}`;
-    markSaved(key);
+    setSuggestedDeadline(null);
+    markSaved(`deadline:${selectedGrant.id}`);
     try {
       const headers = await getEdgeFunctionHeaders();
       const resp = await fetch(FETCH_DEADLINE_URL, {
@@ -602,21 +621,25 @@ export default function ProjectWorkspace() {
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ url: selectedGrant.grant_url, funder_name: selectedGrant.funder_name }),
       });
+      if (!resp.ok && resp.status !== 400) throw new Error(`Lookup failed: ${resp.status}`);
       const data = await resp.json();
       if (data.deadline) {
         const day = showDay(data.deadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US');
-        if (await handleUpdateGrant(selectedGrant.id, { deadline: data.deadline })) {
-          setSelectedGrant(prev => prev?.id === selectedGrant.id ? { ...prev, deadline: data.deadline } : prev);
-          showNote(`Set to ${day} (${data.confidence} confidence)`);
+        if (!data.sure) {
+          showNote(isPast(data.deadline)
+            ? `The page gives ${day}, which has passed.`
+            : `It may be ${day}. Check the grant's page.`);
+          if (openGrantId.current === selectedGrant.id) setSuggestedDeadline(data.deadline);
+        } else if (await saveDeadline(selectedGrant.id, data.deadline)) {
+          showNote(`Set to ${day}`);
         } else {
           showNote(`Found ${day}, but it wasn't saved. Try again.`);
-          markUnsaved(key, selectedGrant.id, 'The deadline');
         }
       } else {
-        showNote(data.notes || 'No deadline found on that page');
+        showNote(data.notes || data.error || 'No deadline found on that page');
       }
     } catch {
-      showNote('Could not fetch deadline — check the URL');
+      showNote("The deadline couldn't be looked up. Try again.");
     } finally {
       setFetchingDeadline(false);
     }
@@ -726,6 +749,7 @@ export default function ProjectWorkspace() {
     }
     if (isOwner) loadSavedDraft(grant.id).catch(err => console.error('Error loading saved draft:', err));
     setDeadlineFetchNote(null);
+    setSuggestedDeadline(null);
     loadTasks(grant.id);
     // Load reference docs
     setRefDocError('');
@@ -2194,6 +2218,14 @@ export default function ProjectWorkspace() {
                         <p role="status" className="text-xs text-gray-400 mt-0.5">{deadlineFetchNote}</p>
                       ) : isUnsaved(`deadline:${selectedGrant.id}`) && (
                         <p role="alert" className="text-xs text-red-400 mt-0.5">The deadline found wasn't saved. Try again.</p>
+                      )}
+                      {suggestedDeadline && (
+                        <button
+                          onClick={() => acceptDeadline(selectedGrant.id, suggestedDeadline)}
+                          className="text-xs text-blue-400 hover:text-blue-300 underline mt-0.5"
+                        >
+                          Use {showDay(suggestedDeadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US')}
+                        </button>
                       )}
                     </div>
                     <div>

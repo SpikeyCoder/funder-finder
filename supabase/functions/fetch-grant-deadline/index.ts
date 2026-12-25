@@ -2,7 +2,8 @@
  * fetch-grant-deadline: scrape a funder's grant page and extract the deadline using Claude.
  *
  * POST body: { url: string, funder_name?: string }
- * Response:  { deadline: string | null, confidence: "high"|"medium"|"low"|"none", notes: string }
+ * Response:  { deadline: string | null, confidence: "high"|"medium"|"low"|"none", notes: string, sure: boolean }
+ * `sure`: the page states it and it hasn't passed. Only then is it saved without asking.
  */
 
 const ANTHROPIC_API_KEY = Deno.env.get('ANTHROPIC_API_KEY') || '';
@@ -10,15 +11,16 @@ const ANTHROPIC_API_KEY = Deno.env.get('ANTHROPIC_API_KEY') || '';
 import { safeFetch, SSRFBlockedError } from '../_shared/safe_fetch.ts';
 import { ipRateLimit } from '../_shared/rate_limit.ts';
 import { corsHeaders } from '../_shared/cors.ts';
+import { authFromRequest, statusForAuthError } from '../_shared/auth.ts';
+import { cronAuthorized } from '../_shared/cron_auth.ts';
 
-// FM-2026-07-04-01: migrate this endpoint off the hardcoded
-// `Access-Control-Allow-Origin: *` and onto the shared allowlist helper
-// (`_shared/cors.ts`), matching the 30 other Edge Functions. This was the
-// last function still returning wildcard CORS. The FunderMatch app calls this
-// endpoint from an allowlisted origin (see src/pages/ProjectWorkspace.tsx), so
-// browser callers are unaffected; the deadline-sync cron uses a service-role
-// token with no Origin header and is CORS-exempt. `corsHeaders` also adds
-// `Vary: Origin` for correct cross-origin caching.
+const NOT_FOUND = { deadline: null, confidence: 'none', sure: false };
+
+/** Whether this is a day on the calendar, as "2027-01-31". */
+function isDay(value: unknown): boolean {
+  const date = new Date(`${value}T00:00:00Z`);
+  return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
 // Strip HTML tags and collapse whitespace for a readable plain-text excerpt
 function htmlToText(html: string): string {
@@ -47,15 +49,17 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  // FM-2026-06-07-01: per-IP rate limit for LLM-backed endpoint.
-  // This endpoint fans out to (a) safeFetch against a user-supplied
-  // grant URL and (b) Claude Haiku. The SSRF guard in safe_fetch.ts
-  // already prevents internal targets; this rate limit caps the
-  // cost of high-volume legitimate-looking calls (Denial-of-Wallet,
-  // CWE-770). 10/min is comfortably above the check-deadlines cron
-  // pattern (the cron passes a service-role token; the limiter
-  // never sees cron traffic because the cron runs inside the same
-  // Edge isolate without an IP header).
+  // Signed-in people, and the scheduler
+  if (!cronAuthorized(req, Deno.env.get('CRON_SECRET') || '')) {
+    try {
+      await authFromRequest(req);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: message }, statusForAuthError(message));
+    }
+  }
+
+  // Each call fetches a page and asks Claude
   const limited = await ipRateLimit(req, {
     namespace: 'fetch-grant-deadline',
     limit: 10,
@@ -115,7 +119,8 @@ Deno.serve(async (req: Request) => {
       },
     });
     clearTimeout(timeout);
-    if (resp.ok) {
+    // A PDF or an image has no text to read this way
+    if (resp.ok && /^text\/|xhtml|^$/i.test(resp.headers.get('content-type') ?? '')) {
       const raw = await resp.text();
       pageText = htmlToText(raw).slice(0, 6000); // limit to ~6k chars for context
     }
@@ -124,14 +129,15 @@ Deno.serve(async (req: Request) => {
       console.warn(`fetch-grant-deadline SSRF blocked: ${err.message}`);
       return json({ error: 'URL refers to a private, reserved, or cloud-metadata address.' }, 400);
     }
-    // Any other transport failure — fall through to Claude with no body.
-    pageText = '';
+    console.warn('fetch-grant-deadline: page not read:', err);
   }
+  // Without the page there is nothing to read a date from
+  if (!pageText) return json({ ...NOT_FOUND, notes: "That page couldn't be read" });
 
   // Ask Claude to extract the deadline
   const systemPrompt = `You are a grant research assistant. Extract the application deadline from the provided webpage text. Return ONLY valid JSON with these fields:
-- "deadline": the deadline date in YYYY-MM-DD format, or null if not found
-- "confidence": "high" if the date is explicit and unambiguous, "medium" if inferred, "low" if uncertain, "none" if no deadline found
+- "deadline": the deadline date in YYYY-MM-DD format, or null if the page gives none
+- "confidence": "high" only if the page states the full date, with its year, as the application deadline, "medium" if inferred, "low" if uncertain, "none" if no deadline found
 - "notes": a brief one-sentence explanation (e.g. "Found 'Applications due March 15, 2026' in body text")
 
 Today's date is ${new Date().toISOString().split('T')[0]}.
@@ -141,7 +147,7 @@ If the deadline has already passed, still return it. Return only the JSON object
 URL: ${url}
 
 Page content:
-${pageText || '(page could not be fetched — use only the URL as context)'}`;
+${pageText}`;
 
   let deadline: string | null = null;
   let confidence: string = 'none';
@@ -166,23 +172,26 @@ ${pageText || '(page could not be fetched — use only the URL as context)'}`;
     if (claudeResp.ok) {
       const claudeData = await claudeResp.json();
       const text = claudeData.content?.[0]?.text?.trim() || '';
-      // Strip markdown code fences if present
-      const cleaned = text.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '').trim();
-      const parsed = JSON.parse(cleaned);
+      // The JSON alone, without a code fence or a sentence after it
+      const parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
       deadline = parsed.deadline || null;
       confidence = parsed.confidence || 'none';
-      notes = parsed.notes || '';
+      notes = String(parsed.notes || '');
 
-      // Validate date format
-      if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
+      if (deadline && !isDay(deadline)) {
         deadline = null;
         confidence = 'none';
-        notes = 'Extracted date was not in YYYY-MM-DD format';
+        notes = "The page's deadline couldn't be read as a date";
       }
+    } else {
+      console.error('fetch-grant-deadline: Claude answered', claudeResp.status);
     }
-  } catch {
+  } catch (err) {
     // Return gracefully with no deadline
+    console.error('fetch-grant-deadline: no answer to read:', err);
   }
 
-  return json({ deadline, confidence, notes });
+  // The day it still is somewhere: a US evening is already tomorrow in UTC
+  const today = new Date(Date.now() - 12 * 3_600_000).toISOString().slice(0, 10);
+  return json({ deadline, confidence, notes, sure: deadline !== null && confidence === 'high' && deadline >= today });
 });
