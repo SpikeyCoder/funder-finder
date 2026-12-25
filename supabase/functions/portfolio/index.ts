@@ -40,11 +40,11 @@ Deno.serve(async (req: Request) => {
 
     const totalTracked = grants.length;
     const awardedGrants = grants.filter((g: any) => g.pipeline_statuses?.slug === 'awarded');
-    const rejectedGrants = grants.filter((g: any) => g.pipeline_statuses?.slug === 'rejected');
+    const declinedGrants = grants.filter((g: any) => g.pipeline_statuses?.slug === 'declined');
     const activeGrants = grants.filter((g: any) => !g.pipeline_statuses?.is_terminal);
     const pendingAsk = activeGrants.reduce((sum: number, g: any) => sum + (parseFloat(g.amount) || 0), 0);
     const totalAwarded = awardedGrants.reduce((sum: number, g: any) => sum + (parseFloat(g.awarded_amount) || parseFloat(g.amount) || 0), 0);
-    const decided = awardedGrants.length + rejectedGrants.length;
+    const decided = awardedGrants.length + declinedGrants.length;
     const winRate = decided > 0 ? Math.round((awardedGrants.length / decided) * 100) : null;
 
     // Days, so one due today still counts
