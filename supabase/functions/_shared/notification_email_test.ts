@@ -151,7 +151,7 @@ Deno.test("an email that is no longer true is not sent, and a task's is up to da
   assertEquals(await now("task_reminder", reminder, mine, null), null);
   const outside = { ...mine, assignee_user_id: null, assignee_email: "me@b.org" };
   assertEquals(await now("task_reminder", reminder, outside, null, null), reminder);
-  for (const gone of [null, { ...outside, status: "done" }, { ...outside, due_date: null }, { ...outside, assignee_email: "them@b.org" }, { ...outside, assignee_email: null }]) {
+  for (const gone of [null, { ...outside, status: "done" }, { ...outside, due_date: null }, { ...outside, assignee_email: "them@b.org" }, { ...outside, assignee_email: null }, { ...outside, assignee_user_id: "me" }, { ...outside, assignee_was_teammate: true }]) {
     assertEquals(await now("task_reminder", reminder, gone, null, null), null);
   }
   const status = { grant_id: "g", field: "status", value: "Won" }, deadline = { grant_id: "g", field: "deadline", value: null };

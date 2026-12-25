@@ -211,8 +211,9 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
 // How many people outside FunderMatch one account's tasks can remind in a day
 const EXTERNAL_PER_DAY = 10;
 
-// Send task reminders to non-platform assignees (external emails). They carry
-// no text the user typed.
+// Send task reminders by address to assignees who can't open the project, such
+// as a partner on the team who wasn't given it. Those who can get their own, as
+// they chose in Settings, and those who once could get none. These carry no text the user typed.
 async function scheduleExternalAssigneeReminders(supabase: any): Promise<number> {
   let scheduled = 0;
   const today = new Date();
@@ -222,7 +223,9 @@ async function scheduleExternalAssigneeReminders(supabase: any): Promise<number>
     .select('id, user_id, due_date, assignee_email, project_id')
     .neq('status', 'done')
     .not('due_date', 'is', null)
-    .not('assignee_email', 'is', null));
+    .not('assignee_email', 'is', null)
+    .is('assignee_user_id', null)
+    .eq('assignee_was_teammate', false));
 
   if (error) { sanitiseError(error); return 0; }
 
