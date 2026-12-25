@@ -2,10 +2,10 @@ import { sanitiseError } from '../_shared/errors.ts';
 // Phase 4: Compliance requirement CRUD
 // MIGRATED TO LOCAL JWT AUTH: Uses auth.ts (local JWT decode + service-role client)
 import { allRows, soonestDue } from "../_shared/all_rows.ts";
-import { authFromRequest, adminClient } from "../_shared/auth.ts";
+import { authFromRequest, adminClient, userClient } from "../_shared/auth.ts";
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
-import { grantAccess } from "../_shared/project_access.ts";
+import { grantAccess, projectAccess } from "../_shared/project_access.ts";
 
 const CORS_OPTS = { methods: "GET, POST, PUT, DELETE, OPTIONS" } as const;
 function CORS(req: Request | null = null): Record<string, string> {
@@ -16,11 +16,22 @@ function json(req: Request, data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...CORS(req), 'Content-Type': 'application/json' } });
 }
 
+/** A refusal when the caller can't change this requirement, as for a task. */
+// deno-lint-ignore no-explicit-any
+async function refusal(req: Request, supabase: any, id: string, userId: string): Promise<Response | null> {
+  const { data, error } = await supabase
+    .from('compliance_requirements').select('project_id').eq('id', id).eq('user_id', userId).maybeSingle();
+  if (error) throw error;
+  const access = data && await projectAccess(supabase, data.project_id, userId);
+  if (!access) return json(req, { error: 'Requirement not found' }, 404);
+  return access.canEdit ? null : json(req, { error: "You can't edit this project" }, 403);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS(req) });
 
   try {
-    const { userId } = await authFromRequest(req);
+    const { userId, token } = await authFromRequest(req);
     const supabase = adminClient();
 
     const url = new URL(req.url);
@@ -29,7 +40,7 @@ Deno.serve(async (req: Request) => {
       const grantId = url.searchParams.get('grant_id');
       const projectId = url.searchParams.get('project_id');
 
-      let query = supabase.from('compliance_requirements').select('*').eq('user_id', userId);
+      let query = userClient(token).from('compliance_requirements').select('*').eq('user_id', userId);
       if (grantId) query = query.eq('tracked_grant_id', grantId);
       if (projectId) query = query.eq('project_id', projectId);
 
@@ -75,6 +86,8 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'PUT') {
       const { id, ...updates } = await req.json();
       if (!id) return json(req, { error: 'id required' }, 400);
+      const refused = await refusal(req, supabase, id, userId);
+      if (refused) return refused;
 
       // WA-2026-05-23-12: explicit column allowlist on update.
       const safeUpdates = pickAllowedUpdate(updates);
@@ -97,6 +110,8 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'DELETE') {
       const id = url.searchParams.get('id');
       if (!id) return json(req, { error: 'id required' }, 400);
+      const refused = await refusal(req, supabase, id, userId);
+      if (refused) return refused;
       const { error } = await supabase.from('compliance_requirements').delete().eq('id', id).eq('user_id', userId);
       if (error) throw error;
       return json(req, { success: true });

@@ -9,6 +9,7 @@ import { allRows } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { sanitiseError } from "../_shared/errors.ts";
+import { projectAccess } from "../_shared/project_access.ts";
 import { ipRateLimit } from "../_shared/rate_limit.ts";
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
@@ -202,6 +203,15 @@ Deno.serve(async (req: Request) => {
       const { data: requirements, error: requirementsError } = await allRows(complianceQuery);
       if (requirementsError) return failed(requirementsError);
 
+      const projects = new Set<string>();
+      try {
+        await Promise.all([...new Set<string>(requirements.map((c) => c.project_id))].map(async (id) => {
+          if (await projectAccess(serviceRoleClient, id, feed.user_id)) projects.add(id);
+        }));
+      } catch (error) {
+        return failed(error);
+      }
+
       const REQ_TYPE_LABELS: Record<string, string> = {
         narrative_report: 'Narrative report',
         financial_report: 'Financial report',
@@ -212,7 +222,7 @@ Deno.serve(async (req: Request) => {
         other: 'Report',
       };
 
-      for (const c of requirements) {
+      for (const c of requirements.filter((c) => projects.has(c.project_id))) {
         const grantInfo = ownGrant(c);
         const typeLabel = REQ_TYPE_LABELS[(c as any).type] || 'Report';
         const summary = escapeIcs(`REPORT DUE: ${c.title}`);
