@@ -43,6 +43,23 @@ function escapeIcs(text: string): string {
     .replace(/[^\P{Cc}\t]/gu, '');
 }
 
+/** A line as a calendar file holds it: at most 75 bytes, carried on after a line break and a space. */
+function foldLine(line: string): string {
+  if (line.length <= 25) return line; // at most 3 bytes each
+  let folded = '', length = 0;
+  for (const char of line) {
+    const code = char.codePointAt(0)!;
+    const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (length + bytes > 75) {
+      folded += '\r\n ';
+      length = 1;
+    }
+    folded += char;
+    length += bytes;
+  }
+  return folded;
+}
+
 // ---------------------------------------------------------------------------
 // Per-IP rate limit for the public token GET path.
 //
@@ -125,6 +142,8 @@ Deno.serve(async (req: Request) => {
 
     // Build .ics content
     const events: string[] = [];
+    // When this copy of the calendar was made, as 20300102T030405Z
+    const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
 
     for (const g of grants) {
       const pipelineStatus = (g as any).pipeline_statuses;
@@ -139,6 +158,7 @@ Deno.serve(async (req: Request) => {
       events.push(
         `BEGIN:VEVENT\r\n` +
         `UID:grant-${g.id}@fundermatch.org\r\n` +
+        `DTSTAMP:${stamp}\r\n` +
         `DTSTART;VALUE=DATE:${formatDate(g.deadline)}\r\n` +
         `SUMMARY:${summary}\r\n` +
         `DESCRIPTION:${description}\r\n` +
@@ -175,6 +195,7 @@ Deno.serve(async (req: Request) => {
         events.push(
           `BEGIN:VEVENT\r\n` +
           `UID:task-${t.id}@fundermatch.org\r\n` +
+          `DTSTAMP:${stamp}\r\n` +
           `DTSTART;VALUE=DATE:${formatDate(t.due_date)}\r\n` +
           `SUMMARY:${summary}\r\n` +
           `DESCRIPTION:${description}\r\n` +
@@ -238,6 +259,7 @@ Deno.serve(async (req: Request) => {
         events.push(
           `BEGIN:VEVENT\r\n` +
           `UID:compliance-${c.id}@fundermatch.org\r\n` +
+          `DTSTAMP:${stamp}\r\n` +
           `DTSTART;VALUE=DATE:${formatDate(c.due_date)}\r\n` +
           `SUMMARY:${summary}\r\n` +
           `DESCRIPTION:${description}\r\n` +
@@ -255,10 +277,10 @@ Deno.serve(async (req: Request) => {
       `X-WR-CALNAME:${escapeIcs(calName)}\r\n` +
       `CALSCALE:GREGORIAN\r\n` +
       `METHOD:PUBLISH\r\n` +
-      events.join('\r\n') + '\r\n' +
+      events.map((event) => event + '\r\n').join('') +
       `END:VCALENDAR\r\n`;
 
-    return new Response(icsContent, {
+    return new Response(icsContent.split('\r\n').map(foldLine).join('\r\n'), {
       headers: {
         'Content-Type': 'text/calendar; charset=utf-8',
         'Content-Disposition': 'attachment; filename="fundermatch.ics"',
