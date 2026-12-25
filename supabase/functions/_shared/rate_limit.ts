@@ -179,6 +179,32 @@ export async function ipRateLimit(
 }
 
 /**
+ * Counts one use of `key`, and says whether it is within `limit` a day (from
+ * the first use). No when it can't tell, so it is for things the caller can do
+ * without.
+ */
+export async function withinDailyAllowance(key: string, limit: number): Promise<boolean> {
+  try {
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/rpc/check_rate_limit`, {
+      method: "POST",
+      headers: {
+        "apikey": serviceKey,
+        "Authorization": `Bearer ${serviceKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ p_key: key, p_limit: limit, p_window_seconds: 86_400 }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (res.ok) return (await res.json()) === true;
+    console.error("withinDailyAllowance: check_rate_limit failed", res.status, await res.text());
+  } catch (err) {
+    console.error("withinDailyAllowance: check_rate_limit threw", err);
+  }
+  return false;
+}
+
+/**
  * Previously cleared the in-process bucket Map between tests. The counters now
  * live in Postgres, so there is no in-process state to reset. Retained as a
  * no-op so existing imports keep compiling; delete the bucket rows directly if
