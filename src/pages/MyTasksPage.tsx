@@ -33,6 +33,7 @@ export default function MyTasksPage() {
   const { user, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [unsaved, setUnsaved] = useState<string[]>([]);
   const [tasks, setTasks] = useState<GroupedTasks>({ overdue: [], today: [], this_week: [], later: [], no_date: [], completed: [] });
 
   // FM-IC-DLN-003: create + assign tasks directly from the standalone tasks page.
@@ -143,17 +144,20 @@ export default function MyTasksPage() {
 
   const toggleTask = async (taskId: string, currentStatus: string) => {
     const newStatus = currentStatus === 'done' ? 'todo' : 'done';
+    setUnsaved(prev => prev.filter(t => t !== taskId));
     try {
       const headers = await getEdgeFunctionHeaders();
-      await fetch(GRANT_TASKS_URL, {
+      const res = await fetch(GRANT_TASKS_URL, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ id: taskId, status: newStatus }),
       });
+      if (!res.ok) throw new Error(`Task failed to save: ${res.status}`);
       // Reload to re-sort
       await loadTasks();
     } catch (err) {
       console.error('Error toggling task:', err);
+      setUnsaved(prev => [...prev, taskId]);
     }
   };
 
@@ -187,6 +191,7 @@ export default function MyTasksPage() {
               </button>
               <div className="flex-1 min-w-0">
                 <p className={`text-sm font-medium ${task.status === 'done' ? 'line-through text-gray-400' : 'text-white'}`}>{task.title}</p>
+                {unsaved.includes(task.id) && <p role="alert" className="text-xs text-red-400">That change wasn't saved. Try again.</p>}
                 <div className="flex flex-wrap items-center gap-3 mt-1">
                   {task.tracked_grants && (
                     <span className="text-xs text-gray-400">{task.tracked_grants.funder_name}{task.tracked_grants.grant_title ? ` — ${task.tracked_grants.grant_title}` : ''}</span>

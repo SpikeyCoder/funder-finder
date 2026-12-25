@@ -350,7 +350,7 @@ export default function PortfolioPage() {
                   </thead>
                   <tbody className="divide-y divide-[#30363d]">
                     {filteredGrants.slice(0, shown).map(g => {
-                      const isOverdue = g.deadline && isPast(g.deadline) && !['awarded', 'rejected'].includes(g.status_slug);
+                      const isOverdue = g.deadline && isPast(g.deadline) && !['awarded', 'declined'].includes(g.status_slug);
                       return (
                         <tr key={g.id} className="hover:bg-[#21262d] transition-colors cursor-pointer" onClick={() => navigate(`/projects/${g.project_id}/tracker`)}>
                           <td className="px-4 py-3 text-gray-400 text-sm">{g.project_name}</td>

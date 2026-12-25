@@ -167,6 +167,7 @@ export default function ProjectWorkspace() {
   // Grant detail drawer
   const [selectedGrant, setSelectedGrant] = useState<TrackedGrant | null>(null);
   const [grantTasks, setGrantTasks] = useState<GrantTask[]>([]);
+  const [tasksLoad, setTasksLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
   // A teammate's project: grants and tasks may be editable, the rest is its owner's
   const isOwner = !!project && project.user_id === user?.id;
   const [teamCanEdit, setTeamCanEdit] = useState(false);
@@ -191,10 +192,23 @@ export default function ProjectWorkspace() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDueDate, setNewTaskDueDate] = useState('');
   const [newTaskAssignee, setNewTaskAssignee] = useState('');
-  const [newTaskError, setNewTaskError] = useState('');
+  const [taskError, setTaskError] = useState('');
+  // Changes that weren't saved. `what` names one on the page when its grant isn't open.
+  const [unsaved, setUnsaved] = useState<{ key: string; grantId: string; what?: string }[]>([]);
+  const markSaved = (key: string) => setUnsaved(prev => prev.filter(u => u.key !== key));
+  const markUnsaved = (key: string, grantId: string, what?: string) =>
+    setUnsaved(prev => [...prev.filter(u => u.key !== key), { key, grantId, what }]);
+  const isUnsaved = (key: string) => unsaved.some(u => u.key === key);
+  // Notes typed but not saved yet, by grant
+  const typedNotes = useRef(new Map<string, string>());
+  const notesSaves = useRef(Promise.resolve());
+  // Requirements whose new checklist item is being saved
+  const [addingItem, setAddingItem] = useState<string[]>([]);
 
   // Compliance
   const [complianceItems, setComplianceItems] = useState<ComplianceRequirement[]>([]);
+  const [complianceLoad, setComplianceLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [complianceError, setComplianceError] = useState('');
   const [showComplianceForm, setShowComplianceForm] = useState(false);
   const [newCompTitle, setNewCompTitle] = useState('');
   const [newCompType, setNewCompType] = useState('narrative_report');
@@ -250,7 +264,11 @@ export default function ProjectWorkspace() {
     });
   }, []);
 
+  // The grant the drawer is about, for answers that arrive after it changes
+  const openGrantId = useRef<string | null>(null);
   const closeDrawer = useCallback(() => {
+    // Its messages have been seen; notes keep theirs, as their text is still waiting
+    setUnsaved(prev => prev.filter(u => u.grantId !== openGrantId.current || u.key.startsWith('notes:')));
     setDrawerVisible(false);
     // Wait for the CSS transition to finish before unmounting
     setTimeout(() => setDrawerOpen(false), 300);
@@ -513,6 +531,9 @@ export default function ProjectWorkspace() {
     const previousPipelineStatuses = trackedGrants.find(g => g.id === grantId)?.pipeline_statuses;
     // Optimistic update
     const newPipelineStatus = pipelineStatuses.find(s => s.id === statusId);
+    const showInDrawer = (status_id?: string) => setSelectedGrant(prev => prev?.id === grantId && status_id ? { ...prev, status_id } : prev);
+    showInDrawer(statusId);
+    markSaved(`status:${grantId}`);
     setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, status_id: statusId, pipeline_statuses: newPipelineStatus ? { name: newPipelineStatus.name, slug: newPipelineStatus.slug, color: newPipelineStatus.color, is_terminal: newPipelineStatus.is_terminal } : g.pipeline_statuses } : g));
     statusUpdateInFlight.current = true;
     try {
@@ -527,11 +548,15 @@ export default function ProjectWorkspace() {
         setError(errBody.error || `Failed to update status (HTTP ${res.status})`);
         // Revert optimistic update using functional updater to avoid stale closure
         setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, status_id: previousStatusId ?? g.status_id, pipeline_statuses: previousPipelineStatuses ?? g.pipeline_statuses } : g));
+        showInDrawer(previousStatusId);
+        markUnsaved(`status:${grantId}`, grantId);
       }
     } catch (err) {
       console.error('Error updating grant status:', err);
       setError(err instanceof Error ? err.message : 'Failed to update grant status');
       setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, status_id: previousStatusId ?? g.status_id, pipeline_statuses: previousPipelineStatuses ?? g.pipeline_statuses } : g));
+      showInDrawer(previousStatusId);
+      markUnsaved(`status:${grantId}`, grantId);
     } finally {
       statusUpdateInFlight.current = false;
     }
@@ -539,23 +564,26 @@ export default function ProjectWorkspace() {
 
   // Update grant fields
   const handleUpdateGrant = async (grantId: string, updates: Partial<TrackedGrant>) => {
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      await fetch(TRACKED_GRANTS_URL, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ id: grantId, ...updates }),
-      });
-      setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, ...updates } : g));
-      if (selectedGrant?.id === grantId) setSelectedGrant(prev => prev ? { ...prev, ...updates } : prev);
-    } catch (err) {
-      console.error('Error updating grant:', err);
-    }
+    if (!await saveChange(TRACKED_GRANTS_URL, { id: grantId, ...updates })) return false;
+    setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, ...updates } : g));
+    return true;
+  };
+
+  // One save at a time, always of the latest text, which stays until it is saved
+  const saveNotes = (grantId: string) => {
+    notesSaves.current = notesSaves.current.then(async () => {
+      const notes = typedNotes.current.get(grantId);
+      if (notes === undefined) return;
+      markSaved(`notes:${grantId}`);
+      if (!await handleUpdateGrant(grantId, { notes })) markUnsaved(`notes:${grantId}`, grantId, 'The notes');
+      else if (typedNotes.current.get(grantId) === notes) typedNotes.current.delete(grantId);
+    });
   };
 
   // Auto-fill deadline from funder website
   const autoFillDeadline = async () => {
     if (!selectedGrant?.grant_url || fetchingDeadline) return;
+    const showNote = (note: string) => { if (openGrantId.current === selectedGrant.id) setDeadlineFetchNote(note); };
     setFetchingDeadline(true);
     setDeadlineFetchNote(null);
     try {
@@ -567,13 +595,16 @@ export default function ProjectWorkspace() {
       });
       const data = await resp.json();
       if (data.deadline) {
-        await handleUpdateGrant(selectedGrant.id, { deadline: data.deadline } as any);
-        setDeadlineFetchNote(`Set to ${showDay(data.deadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US')} (${data.confidence} confidence)`);
+        const day = showDay(data.deadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US');
+        if (await handleUpdateGrant(selectedGrant.id, { deadline: data.deadline })) {
+          setSelectedGrant(prev => prev?.id === selectedGrant.id ? { ...prev, deadline: data.deadline } : prev);
+          showNote(`Set to ${day} (${data.confidence} confidence)`);
+        } else showNote(`Found ${day}, but it wasn't saved. Try again.`);
       } else {
-        setDeadlineFetchNote(data.notes || 'No deadline found on that page');
+        showNote(data.notes || 'No deadline found on that page');
       }
     } catch {
-      setDeadlineFetchNote('Could not fetch deadline — check the URL');
+      showNote('Could not fetch deadline — check the URL');
     } finally {
       setFetchingDeadline(false);
     }
@@ -581,15 +612,21 @@ export default function ProjectWorkspace() {
 
   // Delete grant
   const handleDeleteGrant = async (grantId: string) => {
+    setError(null);
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(`${TRACKED_GRANTS_URL}?grant_id=${grantId}`, { method: 'DELETE', headers });
+      // 404: someone else has already removed it
+      if (!res.ok && res.status !== 404) throw new Error(`Failed to remove: ${res.status}`);
       // Its draft went with it, and edits to it can't save any more
-      if (res.ok) { removedGrants.current.add(grantId); saver.discard(grantId); }
+      removedGrants.current.add(grantId);
+      saver.discard(grantId);
+      typedNotes.current.delete(grantId);
       setTrackedGrants(prev => prev.filter(g => g.id !== grantId));
       if (selectedGrant?.id === grantId) { setSelectedGrant(null); closeDrawer(); }
     } catch (err) {
       console.error('Error deleting grant:', err);
+      setError("The grant wasn't removed. Please try again.");
     }
   };
 
@@ -641,14 +678,11 @@ export default function ProjectWorkspace() {
     }
   };
 
-  // The grant the drawer is about, for answers that arrive after it changes
-  const openGrantId = useRef<string | null>(null);
-
   // Open grant detail drawer
   const openGrantDetail = async (grant: TrackedGrant) => {
     const reopened = openGrantId.current === grant.id;
     openGrantId.current = grant.id;
-    setSelectedGrant(grant);
+    setSelectedGrant({ ...grant, notes: typedNotes.current.get(grant.id) ?? grant.notes });
     openDrawer();
     setDrawerSection('overview');
     // Reopening a grant keeps its draft, or the one being written
@@ -661,22 +695,26 @@ export default function ProjectWorkspace() {
       setAiDraftNotes([]);
       setConfirmingRedraft(false);
       setRefDocs([]);
+      setGrantTasks([]);
+      setTasksLoad('loading');
+      setTaskError('');
+      setNewTaskTitle('');
+      setNewTaskDueDate('');
+      setNewTaskAssignee('');
+      setComplianceItems([]);
+      setComplianceLoad('loading');
+      setComplianceError('');
+      setNewCompTitle('');
+      setNewCompDue('');
+      setNewCompAssignee('');
+      setCompAttachment(null);
+      setShowComplianceForm(false);
       savedDraft.current = null;
       writtenAt.current = undefined;
     }
     if (isOwner) loadSavedDraft(grant.id).catch(err => console.error('Error loading saved draft:', err));
     setDeadlineFetchNote(null);
-    // Load tasks
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      const res = await fetch(`${GRANT_TASKS_URL}?grant_id=${grant.id}`, { headers });
-      if (res.ok) {
-        const tasks = await res.json();
-        setGrantTasks(tasks);
-      }
-    } catch (err) {
-      console.error('Error loading tasks:', err);
-    }
+    loadTasks(grant.id);
     // Load reference docs
     setRefDocError('');
     if (isOwner) {
@@ -686,10 +724,54 @@ export default function ProjectWorkspace() {
     }
   };
 
+  // The open grant's rows, or none when they can't be loaded; only the latest request counts
+  const latestLoad = useRef<Record<string, number>>({});
+  const savesMade = useRef<Record<string, number>>({});
+  const loadGrantRows = async <T,>(url: string, grantId: string, setRows: (rows: T[]) => void, setLoad: (state: 'loading' | 'ready' | 'failed') => void): Promise<void> => {
+    const load = latestLoad.current[url] = (latestLoad.current[url] ?? 0) + 1;
+    const saves = savesMade.current[url];
+    let rows: T[] | null = null;
+    try {
+      const res = await fetch(`${url}?grant_id=${grantId}`, { headers: await getEdgeFunctionHeaders() });
+      if (!res.ok) throw new Error(`Failed to load: ${res.status}`);
+      rows = await res.json();
+    } catch (err) {
+      console.error('Error loading the grant:', err);
+    }
+    if (openGrantId.current !== grantId || latestLoad.current[url] !== load) return;
+    // Something was saved meanwhile, so these rows may be from before it
+    if (rows && savesMade.current[url] !== saves) return loadGrantRows(url, grantId, setRows, setLoad);
+    setRows(rows ?? []);
+    setLoad(rows ? 'ready' : 'failed');
+  };
+  const loadTasks = (grantId: string) => loadGrantRows(GRANT_TASKS_URL, grantId, setGrantTasks, setTasksLoad);
+  const loadCompliance = (grantId: string) => loadGrantRows<ComplianceRequirement>(COMPLIANCE_URL, grantId, rows => {
+    checklists.current.clear();
+    setComplianceItems(rows);
+  }, setComplianceLoad);
+
+  // Whether a change to a task or requirement was saved
+  const saveChange = async (url: string, change: object) => {
+    try {
+      const headers = await getEdgeFunctionHeaders();
+      const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(change) });
+      if (!res.ok) throw new Error(`Failed to save: ${res.status}`);
+      savesMade.current[url] = (savesMade.current[url] ?? 0) + 1;
+      return true;
+    } catch (err) {
+      console.error('Error saving a change:', err);
+      return false;
+    }
+  };
+
   // Add task to grant
   const handleAddTask = async () => {
     if (!newTaskTitle.trim() || !selectedGrant) return;
-    setNewTaskError('');
+    const showError = (message: string) => {
+      if (openGrantId.current === selectedGrant.id) setTaskError(message);
+      markUnsaved('new task', selectedGrant.id, `The new task "${newTaskTitle.trim()}"`);
+    };
+    setTaskError('');
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(GRANT_TASKS_URL, {
@@ -705,47 +787,34 @@ export default function ProjectWorkspace() {
       });
       if (res.ok) {
         const task = await res.json();
-        setGrantTasks(prev => [...prev, task]);
+        savesMade.current[GRANT_TASKS_URL] = (savesMade.current[GRANT_TASKS_URL] ?? 0) + 1;
+        if (openGrantId.current !== selectedGrant.id) return;
+        setGrantTasks(prev => [...prev.filter(t => t.id !== task.id), task]);
         setNewTaskTitle('');
         setNewTaskDueDate('');
         setNewTaskAssignee('');
       } else {
         const data = await res.json().catch(() => ({}));
-        setNewTaskError(data?.error || 'Failed to add the task.');
+        showError(data?.error || 'Failed to add the task.');
       }
     } catch (err) {
       console.error('Error adding task:', err);
-      setNewTaskError('Failed to add the task.');
+      showError('Failed to add the task.');
     }
   };
 
   // Toggle task status
-  const handleToggleTask = async (taskId: string, currentStatus: string) => {
-    const newStatus = currentStatus === 'done' ? 'todo' : 'done';
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      await fetch(GRANT_TASKS_URL, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ id: taskId, status: newStatus }),
-      });
+  const handleToggleTask = async (grantId: string, { id: taskId, status, title }: GrantTask) => {
+    const newStatus = status === 'done' ? 'todo' : 'done';
+    markSaved(taskId);
+    if (await saveChange(GRANT_TASKS_URL, { id: taskId, status: newStatus })) {
       setGrantTasks(prev => prev.map(t => t.id === taskId ? { ...t, status: newStatus as any } : t));
-    } catch (err) {
-      console.error('Error toggling task:', err);
-    }
-  };
-
-  // Load compliance items for selected grant
-  const loadCompliance = async (grantId: string) => {
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      const res = await fetch(`${COMPLIANCE_URL}?grant_id=${grantId}`, { headers });
-      if (res.ok) setComplianceItems(await res.json());
-    } catch (err) { console.error('Error loading compliance:', err); }
+    } else markUnsaved(taskId, grantId, `The change to "${title}"`);
   };
 
   const handleAddCompliance = async () => {
     if (!newCompTitle.trim() || !selectedGrant) return;
+    setComplianceError('');
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(COMPLIANCE_URL, {
@@ -764,61 +833,56 @@ export default function ProjectWorkspace() {
             : [],
         }),
       });
-      if (res.ok) {
-        const item = await res.json();
-        setComplianceItems(prev => [...prev, item]);
-        setNewCompTitle('');
-        setNewCompDue('');
-        setNewCompAssignee('');
-        setCompAttachment(null);
-        setShowComplianceForm(false);
-      }
-    } catch (err) { console.error('Error adding compliance:', err); }
+      if (!res.ok) throw new Error(`Failed to add: ${res.status}`);
+      const item = await res.json();
+      savesMade.current[COMPLIANCE_URL] = (savesMade.current[COMPLIANCE_URL] ?? 0) + 1;
+      if (openGrantId.current !== selectedGrant.id) return;
+      setComplianceItems(prev => [...prev.filter(c => c.id !== item.id), item]);
+      setNewCompTitle('');
+      setNewCompDue('');
+      setNewCompAssignee('');
+      setCompAttachment(null);
+      setShowComplianceForm(false);
+    } catch (err) {
+      console.error('Error adding compliance:', err);
+      if (openGrantId.current === selectedGrant.id) setComplianceError("The requirement wasn't added. Try again.");
+      markUnsaved('new requirement', selectedGrant.id, `The new requirement "${newCompTitle.trim()}"`);
+    }
   };
 
-  const handleUpdateComplianceStatus = async (compId: string, status: string) => {
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      await fetch(COMPLIANCE_URL, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ id: compId, status }),
-      });
+  const handleUpdateComplianceStatus = async (grantId: string, { id: compId, title }: ComplianceRequirement, status: string) => {
+    markSaved(compId);
+    if (await saveChange(COMPLIANCE_URL, { id: compId, status })) {
       setComplianceItems(prev => prev.map(c => c.id === compId ? { ...c, status: status as any } : c));
-    } catch (err) { console.error('Error updating compliance:', err); }
+    } else markUnsaved(compId, grantId, `The change to "${title}"`);
   };
 
-  // FM-IC-RPT-002: persist a deliverables-checklist change for a requirement
-  const persistDeliverables = async (compId: string, deliverables: ComplianceDeliverable[]) => {
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      await fetch(COMPLIANCE_URL, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ id: compId, deliverables }),
-      });
-    } catch (err) { console.error('Error saving deliverables:', err); }
+  // FM-IC-RPT-002: a requirement's checklist saves whole, so its changes save one at a time, each on top of the last
+  const checklists = useRef(new Map<string, ComplianceDeliverable[]>());
+  const checklistSaves = useRef(Promise.resolve(true));
+  const changeChecklist = (grantId: string, comp: ComplianceRequirement, change: (saved: ComplianceDeliverable[]) => ComplianceDeliverable[]) => {
+    const key = `checklist:${comp.id}`;
+    markSaved(key);
+    return checklistSaves.current = checklistSaves.current.then(async () => {
+      const deliverables = change(checklists.current.get(comp.id) ?? comp.deliverables ?? []);
+      if (!await saveChange(COMPLIANCE_URL, { id: comp.id, deliverables })) { markUnsaved(key, grantId, `The checklist of "${comp.title}"`); return false; }
+      checklists.current.set(comp.id, deliverables);
+      setComplianceItems(prev => prev.map(c => c.id === comp.id ? { ...c, deliverables } : c));
+      return true;
+    });
   };
 
-  const handleAddDeliverable = async (comp: ComplianceRequirement) => {
+  const handleAddDeliverable = async (grantId: string, comp: ComplianceRequirement) => {
     const text = (newDeliverableText[comp.id] || '').trim();
-    if (!text) return;
-    const next: ComplianceDeliverable[] = [
-      ...(comp.deliverables || []),
-      { id: (crypto.randomUUID?.() ?? String(Date.now())), text, done: false },
-    ];
-    setComplianceItems(prev => prev.map(c => c.id === comp.id ? { ...c, deliverables: next } : c));
-    setNewDeliverableText(prev => ({ ...prev, [comp.id]: '' }));
-    await persistDeliverables(comp.id, next);
+    if (!text || addingItem.includes(comp.id)) return;
+    setAddingItem(prev => [...prev, comp.id]);
+    const added = await changeChecklist(grantId, comp, saved => [...saved, { id: (crypto.randomUUID?.() ?? String(Date.now())), text, done: false }]);
+    if (added) setNewDeliverableText(prev => ({ ...prev, [comp.id]: '' }));
+    setAddingItem(prev => prev.filter(c => c !== comp.id));
   };
 
-  const handleToggleDeliverable = async (comp: ComplianceRequirement, deliverableId: string) => {
-    const next: ComplianceDeliverable[] = (comp.deliverables || []).map(d =>
-      d.id === deliverableId ? { ...d, done: !d.done } : d
-    );
-    setComplianceItems(prev => prev.map(c => c.id === comp.id ? { ...c, deliverables: next } : c));
-    await persistDeliverables(comp.id, next);
-  };
+  const handleToggleDeliverable = (grantId: string, comp: ComplianceRequirement, deliverableId: string, done: boolean) =>
+    changeChecklist(grantId, comp, saved => saved.map(d => d.id === deliverableId ? { ...d, done } : d));
 
   // Edits to a draft save as they are typed
   const [saver] = useState(() => draftSaver(
@@ -1222,6 +1286,10 @@ export default function ProjectWorkspace() {
           </div>
 
           {error && <div role="alert" aria-live="polite" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{friendlyError(error)}</div>}
+          {unsaved.filter(u => u.what && !(drawerVisible && selectedGrant?.id === u.grantId)).map(({ key, grantId, what }) => {
+            const grant = trackedGrants.find(g => g.id === grantId);
+            return grant && <div key={key} role="alert" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{what} on {grant.funder_name} didn't save. Open the grant to try again.</div>;
+          })}
           {trackerFailed && !trackerLoading && <NotLoaded what="grants" onRetry={loadTrackerData} />}
 
           {/* Tabs */}
@@ -2039,7 +2107,7 @@ export default function ProjectWorkspace() {
                     aria-hidden="true"
                   />
                   <select value={selectedGrant.status_id} disabled={!canEdit}
-                    onChange={e => { handleUpdateGrantStatus(selectedGrant.id, e.target.value); setSelectedGrant(prev => prev ? { ...prev, status_id: e.target.value } : prev); }}
+                    onChange={e => handleUpdateGrantStatus(selectedGrant.id, e.target.value)}
                     className="bg-transparent border-0 text-white text-xs font-medium focus:outline-hidden cursor-pointer"
                     aria-label="Grant status">
                     {pipelineStatuses.map(s => <option key={s.id} value={s.id} className="bg-[#0d1117] text-white">{s.name}</option>)}
@@ -2053,6 +2121,7 @@ export default function ProjectWorkspace() {
                   </span>
                 )}
               </div>
+              {isUnsaved(`status:${selectedGrant.id}`) && <p role="alert" className="mt-2 text-xs text-red-400">The status wasn't saved. Try again.</p>}
             </div>
 
             {/* ─── Scrollable Body ─── */}
@@ -2095,7 +2164,7 @@ export default function ProjectWorkspace() {
                         )}
                       </div>
                       {deadlineFetchNote && (
-                        <p className="text-xs text-gray-400 mt-0.5">{deadlineFetchNote}</p>
+                        <p role="status" className="text-xs text-gray-400 mt-0.5">{deadlineFetchNote}</p>
                       )}
                     </div>
                     <div>
@@ -2122,19 +2191,20 @@ export default function ProjectWorkspace() {
                       aria-label="Notes"
                       value={selectedGrant.notes || ''}
                       readOnly={!canEdit}
-                      onChange={e => setSelectedGrant(prev => prev ? { ...prev, notes: e.target.value } : prev)}
-                      onBlur={() => canEdit && selectedGrant && handleUpdateGrant(selectedGrant.id, { notes: selectedGrant.notes } as any)}
+                      onChange={e => { typedNotes.current.set(selectedGrant.id, e.target.value); setSelectedGrant(prev => prev ? { ...prev, notes: e.target.value } : prev); }}
+                      onBlur={() => { saveNotes(selectedGrant.id); }}
                       rows={2}
                       className="w-full bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-white text-sm focus:outline-hidden focus:border-blue-500 resize-none"
                       placeholder={canEdit ? 'Add notes about this grant...' : 'No notes'}
                     />
+                    {isUnsaved(`notes:${selectedGrant.id}`) && <p role="alert" className="text-xs text-red-400">These notes weren't saved. Click in the box and out again to retry.</p>}
                   </div>
                 </div>
                 </div>
               </div>
 
               {/* ═══ Section 2: Tasks ═══ */}
-              <button onClick={() => setDrawerSection(drawerSection === 'tasks' ? '' : 'tasks')} aria-expanded={drawerSection === 'tasks'}
+              <button id="grant-tasks" onClick={() => setDrawerSection(drawerSection === 'tasks' ? '' : 'tasks')} aria-expanded={drawerSection === 'tasks'}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
                 <span className="flex items-center gap-2">
                   Tasks
@@ -2149,10 +2219,12 @@ export default function ProjectWorkspace() {
               <div {...(drawerSection === 'tasks' ? {} : { inert: '' })} className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'tasks' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-3">
-                  {grantTasks.length === 0 && <p className="text-xs text-gray-400">No tasks yet.{canEdit && ' Add one below.'}</p>}
+                  {tasksLoad === 'failed' && <NotLoaded what="tasks" onRetry={() => { document.getElementById('grant-tasks')?.focus(); setTasksLoad('loading'); loadTasks(selectedGrant.id); }} />}
+                  {tasksLoad === 'loading' && <Loader className="animate-spin text-gray-400" size={16} />}
+                  {tasksLoad === 'ready' && grantTasks.length === 0 && <p className="text-xs text-gray-400">No tasks yet.{canEdit && ' Add one below.'}</p>}
                   {grantTasks.map(task => (
                     <div key={task.id} className={`flex items-start gap-2.5 p-2.5 rounded-lg ${task.is_overdue ? 'bg-red-900/10 border border-red-900/30' : 'bg-[#0d1117]'}`}>
-                      <button onClick={() => handleToggleTask(task.id, task.status)}
+                      <button onClick={() => handleToggleTask(selectedGrant.id, task)}
                         disabled={!canEdit && task.assignee_user_id !== user?.id}
                         aria-label={task.status === 'done' ? `Reopen ${task.title}` : `Finish ${task.title}`}
                         className={`-m-0.5 p-1 shrink-0 ${task.status === 'done' ? 'text-green-400' : 'text-gray-400 hover:text-gray-300'}`}>
@@ -2169,6 +2241,7 @@ export default function ProjectWorkspace() {
                           )}
                           {task.assignee_email && <p className="text-xs text-gray-400 truncate">{task.assignee_email}</p>}
                         </div>
+                        {isUnsaved(task.id) && <p role="alert" className="text-xs text-red-400">That change wasn't saved. Try again.</p>}
                       </div>
                     </div>
                   ))}
@@ -2190,15 +2263,15 @@ export default function ProjectWorkspace() {
                         placeholder="Assignee (optional)"
                         className="min-w-0 bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1" />
                     </div>
-                    {newTaskError && <p role="alert" className="text-xs text-red-400">{newTaskError}</p>}
                   </div>
+                  {taskError && <p role="alert" className="text-xs text-red-400">{taskError}</p>}
                 </div>
                 </div>
               </div>
 
               {isOwner && (<>
               {/* ═══ Section 3: Post-Award Requirements ═══ */}
-              <button onClick={() => setDrawerSection(drawerSection === 'compliance' ? '' : 'compliance')} aria-expanded={drawerSection === 'compliance'}
+              <button id="grant-requirements" onClick={() => setDrawerSection(drawerSection === 'compliance' ? '' : 'compliance')} aria-expanded={drawerSection === 'compliance'}
                 className="w-full flex items-center justify-between px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider hover:bg-white/2 transition-colors border-b border-[#30363d]">
                 <span className="flex items-center gap-2">
                   Post-Award Requirements
@@ -2213,6 +2286,8 @@ export default function ProjectWorkspace() {
               <div {...(drawerSection === 'compliance' ? {} : { inert: '' })} className={`grid transition-all duration-300 ease-in-out border-b border-[#30363d] ${drawerSection === 'compliance' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
                 <div className="overflow-hidden">
                 <div className="px-5 py-4 space-y-3">
+                  {complianceLoad === 'failed' && <NotLoaded what="requirements" onRetry={() => { document.getElementById('grant-requirements')?.focus(); setComplianceLoad('loading'); loadCompliance(selectedGrant.id); }} />}
+                  {complianceLoad === 'loading' && <Loader className="animate-spin text-gray-400" size={16} />}
                   {complianceItems.map(item => (
                     <div key={item.id} className={`p-2.5 rounded-lg text-sm space-y-2 ${
                       item.is_overdue ? 'bg-red-900/10 border border-red-900/30' : 'bg-[#0d1117]'
@@ -2227,7 +2302,7 @@ export default function ProjectWorkspace() {
                             {item.due_date && ` · Due ${showDay(item.due_date)}`}
                           </p>
                         </div>
-                        <select aria-label={`Status of ${item.title}`} value={item.status} onChange={e => handleUpdateComplianceStatus(item.id, e.target.value)}
+                        <select aria-label={`Status of ${item.title}`} value={item.status} onChange={e => handleUpdateComplianceStatus(selectedGrant.id, item, e.target.value)}
                           className={`text-xs rounded-sm px-2 py-1 border-0 ml-2 shrink-0 ${
                             item.status === 'approved' ? 'bg-green-900/30 text-green-400' :
                             item.status === 'submitted' ? 'bg-blue-900/30 text-blue-400' :
@@ -2241,24 +2316,26 @@ export default function ProjectWorkspace() {
                         </select>
                       </div>
 
+                      {(isUnsaved(item.id) || isUnsaved(`checklist:${item.id}`)) && <p role="alert" className="text-xs text-red-400">That change wasn't saved. Try again.</p>}
+
                       {/* FM-IC-RPT-002: deliverables checklist */}
                       <div className="pl-0.5 space-y-1">
                         {(item.deliverables || []).map(d => (
                           <label key={d.id} className="flex items-center gap-2 min-h-6 text-xs cursor-pointer">
                             <input type="checkbox" checked={d.done}
-                              onChange={() => handleToggleDeliverable(item, d.id)}
+                              onChange={e => handleToggleDeliverable(selectedGrant.id, item, d.id, e.target.checked)}
                               className="accent-blue-600 w-4 h-4" />
                             <span className={d.done ? 'line-through text-gray-400' : 'text-gray-300'}>{d.text}</span>
                           </label>
                         ))}
                         <div className="flex items-center gap-1.5">
-                          <input type="text" aria-label={`New deliverable for ${item.title}`} value={newDeliverableText[item.id] || ''}
+                          <input type="text" aria-label={`New deliverable for ${item.title}`} readOnly={addingItem.includes(item.id)} value={newDeliverableText[item.id] || ''}
                             onChange={e => setNewDeliverableText(prev => ({ ...prev, [item.id]: e.target.value }))}
-                            onKeyDown={e => { if (e.key === 'Enter') handleAddDeliverable(item); }}
+                            onKeyDown={e => { if (e.key === 'Enter') handleAddDeliverable(selectedGrant.id, item); }}
                             placeholder="Add deliverable..."
                             className="flex-1 bg-transparent border-b border-[#30363d] px-1 py-0.5 text-xs text-gray-300 placeholder-gray-600 focus:outline-hidden focus:border-blue-500" />
-                          <button onClick={() => handleAddDeliverable(item)}
-                            disabled={!(newDeliverableText[item.id] || '').trim()}
+                          <button onClick={() => handleAddDeliverable(selectedGrant.id, item)}
+                            disabled={!(newDeliverableText[item.id] || '').trim() || addingItem.includes(item.id)}
                             aria-label={`Add deliverable to ${item.title}`}
                             className="p-1.5 text-gray-400 hover:text-blue-400 disabled:opacity-40"><Plus size={12} /></button>
                         </div>
@@ -2283,9 +2360,10 @@ export default function ProjectWorkspace() {
                       )}
                     </div>
                   ))}
-                  {complianceItems.length === 0 && !showComplianceForm && (
+                  {complianceLoad === 'ready' && complianceItems.length === 0 && !showComplianceForm && (
                     <p className="text-xs text-gray-400">No requirements added yet.</p>
                   )}
+                  {complianceError && <p role="alert" className="text-xs text-red-400">{complianceError}</p>}
                   {/* Add requirement form */}
                   {showComplianceForm ? (
                     <div className="space-y-2 pt-1">
