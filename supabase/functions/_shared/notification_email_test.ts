@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
+import { assert, assertEquals, assertRejects, assertStringIncludes } from "jsr:@std/assert@1";
 import { notificationEmail } from "./notification_email.ts";
 import { currentPayload, notify } from "./notify.ts";
 
@@ -114,11 +114,24 @@ Deno.test("a failure is logged, not thrown", async () => {
 
 Deno.test("an email that is no longer true is not sent, and a task's is up to date", async () => {
   // deno-lint-ignore no-explicit-any
-  const now = (type: string, payload: any, row: unknown, permission: string | null = "edit") => {
+  const now = (type: string, payload: any, row: unknown, permission: string | null = "edit", user_id: string | null = "me") => {
     const asked: string[] = [];
-    const q = { select: () => q, eq: (column: string, value: string) => (asked.push(`${column}=${value}`), q), maybeSingle: () => Promise.resolve({ data: type === "report_reminder" && asked.join() !== "id=r,user_id=me" ? null : row, error: null }) };
-    const rpc = () => Promise.resolve({ data: [{ owner_id: "o", permission }], error: null });
-    return currentPayload({ from: () => q, rpc }, { type, user_id: "me", payload });
+    let columns: string[] = [];
+    const wanted = { task_assignment: "id=t", task_reminder: "id=t", grant_changed: "id=g", report_reminder: "id=r,user_id=me" }[type];
+    const q = {
+      select: (list: string) => (columns = list.split(", ").map((c) => c.split("(")[0]), q),
+      eq: (column: string, value: string) => (asked.push(`${column}=${value}`), q),
+      maybeSingle: () => {
+        assertEquals(asked.join(), wanted);
+        if (row === "failing") return Promise.resolve({ data: null, error: new Error("x") });
+        return Promise.resolve({ data: row && Object.fromEntries(Object.entries(row).filter(([c]) => columns.includes(c))), error: null });
+      },
+    };
+    const rpc = (_: string, args: unknown) => {
+      assertEquals(args, { _project: "p", _uid: user_id });
+      return Promise.resolve({ data: [{ owner_id: "o", permission }], error: null });
+    };
+    return currentPayload({ from: () => q, rpc }, { type, user_id, email: "me@b.org", payload });
   };
   const task = { title: "New", due_date: "2027-01-12", status: "todo", assignee_user_id: "me" };
   const queued = { task_id: "t", by: "a@b.org", task_title: "Old", due_date: "2027-01-05" };
@@ -126,7 +139,22 @@ Deno.test("an email that is no longer true is not sent, and a task's is up to da
   for (const gone of [null, { ...task, status: "done" }, { ...task, assignee_user_id: "them" }, { ...task, assignee_user_id: null }]) {
     assertEquals(await now("task_assignment", queued, gone), null);
   }
-  const status = { field: "status", value: "Won" }, deadline = { field: "deadline", value: null };
+  const mine = { ...task, project_id: "p", user_id: "o", assignee_email: null };
+  const reminder = { task_id: "t", task_title: "Old", due_date: "2027-01-12", days_until: 1 };
+  for (const row of [mine, { ...mine, user_id: "me", assignee_user_id: "them" }]) {
+    assertEquals(await now("task_reminder", reminder, row), { ...reminder, task_title: "New" });
+  }
+  assertEquals(await now("task_reminder", reminder, mine, "view"), { ...reminder, task_title: "New" });
+  for (const gone of [null, { ...mine, status: "done" }, { ...mine, due_date: "2027-01-13" }, { ...mine, assignee_user_id: "them" }, { ...mine, assignee_user_id: null }]) {
+    assertEquals(await now("task_reminder", reminder, gone), null);
+  }
+  assertEquals(await now("task_reminder", reminder, mine, null), null);
+  const outside = { ...mine, assignee_user_id: null, assignee_email: "me@b.org" };
+  assertEquals(await now("task_reminder", reminder, outside, null, null), reminder);
+  for (const gone of [null, { ...outside, status: "done" }, { ...outside, due_date: null }, { ...outside, assignee_email: "them@b.org" }, { ...outside, assignee_email: null }]) {
+    assertEquals(await now("task_reminder", reminder, gone, null, null), null);
+  }
+  const status = { grant_id: "g", field: "status", value: "Won" }, deadline = { grant_id: "g", field: "deadline", value: null };
   assertEquals(await now("grant_changed", status, { pipeline_statuses: { name: "Won" } }), status);
   assertEquals(await now("grant_changed", status, { pipeline_statuses: { name: "Lost" } }), null);
   assertEquals(await now("grant_changed", deadline, { deadline: null }), deadline);
@@ -141,5 +169,8 @@ Deno.test("an email that is no longer true is not sent, and a task's is up to da
     assertEquals(await now("report_reminder", report, gone), null);
   }
   assertEquals(await now("report_reminder", report, requirement, null), null);
+  for (const [type, payload] of [["task_assignment", queued], ["task_reminder", reminder], ["grant_changed", status], ["report_reminder", report]] as const) {
+    await assertRejects(() => now(type, payload, "failing"));
+  }
   assertEquals(await now("new_match", { new_count: 1 }, null), { new_count: 1 });
 });
