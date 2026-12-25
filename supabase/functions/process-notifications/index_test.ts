@@ -3,6 +3,7 @@ import { assertEquals } from "jsr:@std/assert@1";
 Deno.env.set("SUPABASE_URL", "http://db.test");
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "k");
 Deno.env.set("CRON_SECRET", "c");
+Deno.env.set("MAILGUN_API_KEY", "m");
 
 let handler: (req: Request) => Promise<Response>;
 // deno-lint-ignore no-explicit-any
@@ -63,4 +64,47 @@ Deno.test("when a list doesn't load in full, no alert is sent from part of it", 
   assertEquals(await alerts(1200, 1, 0, "projects"), []);
   assertEquals(await alerts(1, 1500, 0, "project_matches"), []);
   assertEquals(await alerts(1, 1500, 1200, "project_match_notifications"), []);
+});
+
+/** Who is emailed when these are waiting. Every task is gone, so its reminder is out of date. */
+async function emailed(waiting: Record<string, unknown>[], off: string[] = [], mailgun = 200) {
+  const to: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init);
+    const { hostname, pathname, searchParams } = new URL(req.url);
+    const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+    if (hostname === "api.mailgun.net") {
+      to.push(String((await req.formData()).get("to")));
+      return reply({}, mailgun);
+    }
+    if (req.method === "PATCH") return reply([{ id: "claimed" }]);
+    const after = searchParams.getAll("id").map((f) => f.replace("gt.", "")).sort().at(-1) ?? "";
+    const rows = pathname.endsWith("/notification_queue") ? waiting
+      : pathname.endsWith("/notification_preferences") ? off.map((user_id) => ({ id: user_id, user_id })) : [];
+    return reply(rows.filter((r) => String(r.id) > after).slice(0, Number(searchParams.get("limit") ?? 1000)));
+  };
+  try {
+    const res = await handler(new Request("http://fn.test", { method: "POST", headers: { "X-Cron-Secret": "c" }, body: "{}" }));
+    return { to, status: res.status, ...await res.json() };
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+Deno.test("emails that are not sent don't hold up the others, and the longest waiting go first", async () => {
+  const now = Date.now();
+  const at = (n: number) => new Date(now - n).toISOString();
+  const waiting = list(1200, (n) => n < 1050
+    ? { type: "task_reminder", user_id: "me", email: "gone@a.org", payload: { task_id: "t" }, scheduled_for: at(5000), retry_count: 0 }
+    // The last one added has waited longest
+    : { type: "new_match", user_id: `u${n}`, email: `${n}@a.org`, payload: { new_count: 1 }, scheduled_for: at(n), retry_count: 0 });
+  const got = await emailed(waiting, ["u1198"]);
+  assertEquals([got.to.length, got.notifications_processed], [100, 100]);
+  assertEquals([got.to[0], got.to[1], got.to[99]], ["1199@a.org", "1197@a.org", "1099@a.org"]);
+  // Those Mailgun refuses count too
+  const { error } = console;
+  console.error = () => {};
+  const refused = await emailed(waiting, [], 500).finally(() => console.error = error);
+  assertEquals([refused.to.length, refused.notifications_processed], [100, 0]);
 });

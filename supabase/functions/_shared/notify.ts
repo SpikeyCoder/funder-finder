@@ -61,7 +61,7 @@ export async function currentPayload(
   // deno-lint-ignore no-explicit-any
   supabase: any,
   // deno-lint-ignore no-explicit-any
-  { type, user_id, payload }: { type: string; user_id: string | null; payload: any },
+  { type, user_id, email, payload }: { type: string; user_id: string | null; email: string; payload: any },
 ): Promise<Record<string, unknown> | null> {
   if (type === 'task_assignment') {
     const { data: task, error } = await supabase
@@ -69,6 +69,18 @@ export async function currentPayload(
     if (error) throw error;
     if (!task || task.status === 'done' || task.assignee_user_id !== user_id) return null;
     return { ...payload, task_title: task.title, due_date: task.due_date };
+  }
+  if (type === 'task_reminder') {
+    const { data: task, error } = await supabase
+      .from('tasks').select('title, due_date, status, project_id, user_id, assignee_user_id, assignee_email')
+      .eq('id', payload.task_id).maybeSingle();
+    if (error) throw error;
+    if (!task || task.status === 'done' || task.due_date !== payload.due_date) return null;
+    // Someone without an account is not told the task's title
+    if (!user_id) return task.assignee_email === email ? payload : null;
+    if (![task.user_id, task.assignee_user_id].includes(user_id)) return null;
+    if (!await projectAccess(supabase, task.project_id, user_id)) return null;
+    return { ...payload, task_title: task.title };
   }
   if (type === 'grant_changed') {
     const { data: grant, error } = await supabase

@@ -326,34 +326,37 @@ async function scheduleTaskReminders(supabase: any): Promise<number> {
   return scheduled;
 }
 
+/** The most emails one run sends. */
+const PER_RUN = 100;
+
+/** Send what is waiting, longest first. What is out of date doesn't count. */
 async function processQueue(supabase: any): Promise<number> {
   const now = new Date();
-  const { data: pending, error } = await supabase
+  const { data: pending, error } = await allRows(supabase
     .from('notification_queue')
     .select('*')
     .is('sent_at', null)
     .lte('scheduled_for', now.toISOString())
     .gte('scheduled_for', new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString())
-    .lt('retry_count', 3)
-    .order('scheduled_for')
-    .limit(100);
+    .lt('retry_count', 3));
   if (error) throw error;
   if (pending.length === 0) return 0;
+  pending.sort((a: any, b: any) => Date.parse(a.scheduled_for) - Date.parse(b.scheduled_for));
 
   // Someone may have turned emails off since theirs was queued
-  const userIds = [...new Set(pending.map((n: any) => n.user_id).filter(Boolean))];
-  const { data: off, error: offError } = await supabase
+  const { data: off, error: offError } = await allRows(supabase
     .from('notification_preferences')
-    .select('user_id')
-    .in('user_id', userIds)
-    .eq('email_enabled', false);
+    .select('id, user_id')
+    .eq('email_enabled', false));
   if (offError) throw offError;
   const emailsOff = new Set(off.map((p: any) => p.user_id));
 
   let processed = 0;
+  let tried = 0;
   const startOfToday = new Date(now.toISOString().slice(0, 10));
 
   for (const notification of pending) {
+    if (tried === PER_RUN) break;
     if (emailsOff.has(notification.user_id)) continue;
     // A reminder says how many days are left, so one queued on an earlier day (UTC) is out of date
     const isReminder = ['deadline_reminder', 'task_reminder', 'report_reminder'].includes(notification.type);
@@ -375,6 +378,7 @@ async function processQueue(supabase: any): Promise<number> {
       .select('id');
     if (claimError) throw claimError;
     if (claimed.length === 0) continue;
+    tried++;
 
     try {
       await sendEmail({ ...notification, payload });
