@@ -8,6 +8,7 @@ import NavBar from '../components/NavBar';
 import DraftText from '../components/DraftText';
 import ShareLinksDialog from '../components/ShareLinksDialog';
 import DeleteProjectDialog from '../components/DeleteProjectDialog';
+import ImportGrantsDialog from '../components/ImportGrantsDialog';
 import { draftSaver, type SaveState } from '../lib/draftSaver';
 import { isPast, localDay, showDay } from '../lib/day';
 import { plainDraft } from '../lib/draftText';
@@ -180,10 +181,6 @@ export default function ProjectWorkspace() {
 
   // CSV import modal
   const [csvImportOpen, setCsvImportOpen] = useState(false);
-  const [csvData, setCsvData] = useState<any[]>([]);
-  const [csvMapping, setCsvMapping] = useState<Record<string, string>>({});
-  const [csvStep, setCsvStep] = useState(1);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const statusUpdateInFlight = useRef(false);
 
   // Task creation
@@ -1072,85 +1069,6 @@ export default function ProjectWorkspace() {
     }
   };
 
-  // CSV Import
-  const readCsvFile = (file: File | undefined) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target?.result as string;
-      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-      if (lines.length < 2) return;
-      const headers = lines[0].split(',').map(h => h.replace(/"/g, '').trim());
-      const rows = lines.slice(1).map(line => {
-        const values = line.match(/(".*?"|[^,]+)/g) || [];
-        const row: Record<string, string> = {};
-        headers.forEach((h, i) => { row[h] = (values[i] || '').replace(/^"|"$/g, '').trim(); });
-        return row;
-      });
-      setCsvData(rows);
-      // Auto-detect mapping
-      const mapping: Record<string, string> = {};
-      const lowerHeaders = headers.map(h => h.toLowerCase());
-      if (lowerHeaders.some(h => h.includes('funder') || h.includes('organization'))) {
-        mapping.funder_name = headers[lowerHeaders.findIndex(h => h.includes('funder') || h.includes('organization'))];
-      }
-      if (lowerHeaders.some(h => h.includes('title') || h.includes('grant'))) {
-        mapping.grant_title = headers[lowerHeaders.findIndex(h => h.includes('title'))];
-      }
-      if (lowerHeaders.some(h => h.includes('amount'))) {
-        mapping.amount = headers[lowerHeaders.findIndex(h => h.includes('amount'))];
-      }
-      if (lowerHeaders.some(h => h.includes('deadline') || h.includes('date'))) {
-        mapping.deadline = headers[lowerHeaders.findIndex(h => h.includes('deadline') || h.includes('date'))];
-      }
-      if (lowerHeaders.some(h => h.includes('status'))) {
-        mapping.status = headers[lowerHeaders.findIndex(h => h.includes('status'))];
-      }
-      if (lowerHeaders.some(h => h.includes('note'))) {
-        mapping.notes = headers[lowerHeaders.findIndex(h => h.includes('note'))];
-      }
-      if (lowerHeaders.some(h => h.includes('url') || h.includes('link'))) {
-        mapping.url = headers[lowerHeaders.findIndex(h => h.includes('url') || h.includes('link'))];
-      }
-      setCsvMapping(mapping);
-      setCsvStep(2);
-    };
-    reader.readAsText(file);
-  };
-
-  const handleCsvImport = async () => {
-    if (csvData.length === 0) return;
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      const rows = csvData.map(row => ({
-        funder_name: row[csvMapping.funder_name] || 'Unknown Funder',
-        grant_title: row[csvMapping.grant_title] || null,
-        amount: row[csvMapping.amount] || null,
-        deadline: row[csvMapping.deadline] || null,
-        status: row[csvMapping.status] || null,
-        notes: row[csvMapping.notes] || null,
-        url: row[csvMapping.url] || null,
-      }));
-
-      const res = await fetch(TRACKED_GRANTS_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ import: true, project_id: id, rows }),
-      });
-
-      if (res.ok) {
-        const result = await res.json();
-        setCsvImportOpen(false);
-        setCsvData([]);
-        setCsvStep(1);
-        await loadTrackerData();
-        alert(`Imported ${result.imported} grants${result.errors?.length ? ` (${result.errors.length} errors)` : ''}`);
-      }
-    } catch (err) {
-      console.error('CSV import error:', err);
-    }
-  };
-
   // CSV Export
   const handleCsvExport = async () => {
     try {
@@ -1169,18 +1087,6 @@ export default function ProjectWorkspace() {
     } catch (err) {
       console.error('Export error:', err);
     }
-  };
-
-  // Download CSV template
-  const downloadCsvTemplate = () => {
-    const template = 'Funder Name,Grant Title,Amount,Deadline (YYYY-MM-DD),Status,Notes,URL\nExample Foundation,Community Grant 2026,50000,2026-06-15,Researching,"Follow up in April",https://example.org/apply';
-    const blob = new Blob([template], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'fundermatch_import_template.csv';
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const handleSaveProject = async () => {
@@ -1414,7 +1320,7 @@ export default function ProjectWorkspace() {
                       className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
                       <Plus size={16} /> Add Grant
                     </button>
-                    <button onClick={() => { setCsvImportOpen(true); setCsvStep(1); }}
+                    <button onClick={() => setCsvImportOpen(true)}
                       className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] text-gray-300 rounded-lg text-sm transition-colors">
                       <Upload size={14} /> Import CSV
                     </button>
@@ -2089,82 +1995,8 @@ export default function ProjectWorkspace() {
         </div>
       )}
 
-      {/* CSV Import Modal */}
       {csvImportOpen && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={() => setCsvImportOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="csv-import-modal-title" className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-2xl p-6 max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-4">
-              <h2 id="csv-import-modal-title" className="text-lg font-semibold text-white">Import Grants from CSV</h2>
-              <button onClick={() => setCsvImportOpen(false)} aria-label="Close dialog" className="p-1 text-gray-400 hover:text-white"><X size={20} /></button>
-            </div>
-
-            {csvStep === 1 && (
-              <div className="space-y-4">
-                <button onClick={downloadCsvTemplate} className="text-sm text-blue-400 hover:text-blue-300 underline">Download CSV Template</button>
-                <div onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); readCsvFile(e.dataTransfer.files[0]); }}
-                  className="border-2 border-dashed border-[#30363d] rounded-lg p-8 text-center">
-                  <Upload size={32} className="mx-auto text-gray-400 mb-3" />
-                  <p className="text-gray-400 mb-3">Drop a CSV here, or</p>
-                  <input ref={fileInputRef} type="file" accept=".csv" onChange={e => readCsvFile(e.target.files?.[0])} className="hidden" />
-                  <button onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors">
-                    Choose File
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {csvStep === 2 && (
-              <div className="space-y-4">
-                <p className="text-sm text-gray-400">{csvData.length} {csvData.length === 1 ? 'row' : 'rows'} found. Check which column fills each field.</p>
-                <div className="grid grid-cols-2 gap-3">
-                  {['funder_name', 'grant_title', 'amount', 'deadline', 'status', 'notes', 'url'].map(field => (
-                    <div key={field}>
-                      <label htmlFor={`csv-${field}`} className="block text-xs text-gray-400 mb-1 capitalize">{field === 'url' ? 'URL' : field.replace('_', ' ')}</label>
-                      <select id={`csv-${field}`} value={csvMapping[field] || ''} onChange={e => setCsvMapping(p => ({ ...p, [field]: e.target.value }))}
-                        className="w-full bg-[#0d1117] border border-[#30363d] rounded-sm px-2 py-1.5 text-white text-sm">
-                        <option value="">— Skip —</option>
-                        {csvData.length > 0 && Object.keys(csvData[0]).map(col => (
-                          <option key={col} value={col}>{col}</option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
-                </div>
-                {csvData.length > 0 && (
-                  <div tabIndex={0} role="region" aria-label="First rows of your CSV" className="relative overflow-auto border border-[#30363d] rounded-lg max-h-48">
-                    <table className="w-full text-xs">
-                      <thead className="bg-[#0d1117]">
-                        <tr>
-                          {Object.keys(csvData[0]).map(col => (
-                            <th key={col} className="px-3 py-2 text-left text-gray-400 font-medium">{col}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#30363d]">
-                        {csvData.slice(0, 5).map((row, i) => (
-                          <tr key={i}>
-                            {Object.values(row).map((val, j) => (
-                              <td key={j} className="px-3 py-1.5 text-gray-300 truncate max-w-[150px]">{String(val)}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                <div className="flex justify-end gap-3">
-                  <button onClick={() => { setCsvStep(1); setCsvData([]); }}
-                    className="px-4 py-2 bg-[#0d1117] border border-[#30363d] text-gray-300 rounded-lg text-sm">Back</button>
-                  <button onClick={handleCsvImport} disabled={!csvMapping.funder_name}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors">
-                    Import {csvData.length} {csvData.length === 1 ? 'grant' : 'grants'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <ImportGrantsDialog projectId={id!} onClose={() => setCsvImportOpen(false)} onImported={loadTrackerData} />
       )}
 
       {/* Grant Detail Drawer — Redesigned */}
