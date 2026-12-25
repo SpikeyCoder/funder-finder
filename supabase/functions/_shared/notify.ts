@@ -72,12 +72,12 @@ export async function currentPayload(
   }
   if (type === 'task_reminder') {
     const { data: task, error } = await supabase
-      .from('tasks').select('title, due_date, status, project_id, user_id, assignee_user_id, assignee_email')
+      .from('tasks').select('title, due_date, status, project_id, user_id, assignee_user_id, assignee_email, assignee_was_teammate')
       .eq('id', payload.task_id).maybeSingle();
     if (error) throw error;
     if (!task || task.status === 'done' || task.due_date !== payload.due_date) return null;
-    // Someone without an account is not told the task's title
-    if (!user_id) return task.assignee_email === email ? payload : null;
+    // Someone who can't open the project is not told the task's title
+    if (!user_id) return task.assignee_email === email && !task.assignee_user_id && !task.assignee_was_teammate ? payload : null;
     if (![task.user_id, task.assignee_user_id].includes(user_id)) return null;
     if (!await projectAccess(supabase, task.project_id, user_id)) return null;
     return { ...payload, task_title: task.title };
