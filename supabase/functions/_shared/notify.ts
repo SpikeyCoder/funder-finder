@@ -1,3 +1,5 @@
+import { projectAccess } from "./project_access.ts";
+
 // Queue an email about something a teammate did. process-notifications sends
 // what is queued every hour, and the bell in the app shows it.
 
@@ -52,7 +54,8 @@ export async function actorEmail(supabase: any, userId: string): Promise<string>
 
 /**
  * What to say in a queued email now, or null when it is no longer true: the task
- * is done, deleted or someone else's, or the grant has changed again.
+ * or requirement is done, deleted, due another day or someone else's, or the grant
+ * has changed again.
  */
 export async function currentPayload(
   // deno-lint-ignore no-explicit-any
@@ -73,6 +76,15 @@ export async function currentPayload(
     if (error) throw error;
     const value = payload.field === 'status' ? grant?.pipeline_statuses?.name : grant?.deadline;
     return grant && value === payload.value ? payload : null;
+  }
+  if (type === 'report_reminder') {
+    const { data: requirement, error } = await supabase
+      .from('compliance_requirements').select('title, due_date, status, project_id')
+      .eq('id', payload.requirement_id).eq('user_id', user_id).maybeSingle();
+    if (error) throw error;
+    if (!requirement || ['submitted', 'approved'].includes(requirement.status) || requirement.due_date !== payload.due_date) return null;
+    if (!await projectAccess(supabase, requirement.project_id, user_id!)) return null;
+    return { ...payload, report_title: requirement.title };
   }
   return payload;
 }

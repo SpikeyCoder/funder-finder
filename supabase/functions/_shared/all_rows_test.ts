@@ -3,7 +3,7 @@ import { SignJWT } from "npm:jose@5.9.6";
 
 Deno.env.set("SUPABASE_URL", "http://db.test");
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "k");
-Deno.env.set("SUPABASE_ANON_KEY", "k");
+Deno.env.set("SUPABASE_ANON_KEY", "anon");
 Deno.env.set("JWT_SECRET", "s".repeat(32));
 
 const token = await new SignJWT({}).setProtectedHeader({ alg: "HS256" }).setSubject("me").setExpirationTime("1h")
@@ -53,6 +53,7 @@ async function call(fn: typeof handler, url: string, init: RequestInit = {}, fai
     if (table === "tracked_grants" && searchParams.has("id") && searchParams.get("id")!.startsWith("eq.")) return reply({ id: "g", project_id: "p" });
     if (table === "calendar_feeds") return reply({ id: "f", user_id: "me", include_tasks: true });
     if (!["tracked_grants", "tasks", "compliance_requirements"].includes(table)) return reply(null);
+    if (fn === report && table === "compliance_requirements") assertEquals(request.headers.get("apikey"), "anon"); // read as the person asking
     const after = searchParams.getAll("id").map((f) => f.replace("gt.", "")).sort().at(-1) ?? "";
     if (table === failing && after) return reply({ message: "x" }, 500);
     const owned = ["user_id", "project_id", "tracked_grant_id", "or"].filter((f) => searchParams.has(f)).map((f) => searchParams.get(f)).join();

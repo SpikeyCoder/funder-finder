@@ -4,7 +4,7 @@ import { sanitiseError } from '../_shared/errors.ts';
 // user-filtered queries). Replaces the createUserScopedClient flow that was
 // unreliable in the Edge runtime.
 import { allRows, newestFirst } from "../_shared/all_rows.ts";
-import { authFromRequest, adminClient, statusForAuthError } from "../_shared/auth.ts";
+import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { filterGrants, filterOptions, GRANT_COLUMNS, parseFilters, type ReportGrant, summarise } from "../_shared/report.ts";
@@ -23,7 +23,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== 'GET') return json(req, { error: 'Method not allowed' }, 405);
 
   try {
-    const { userId } = await authFromRequest(req);
+    const { userId, token } = await authFromRequest(req);
     const supabase = adminClient();
 
     const params = new URL(req.url).searchParams;
@@ -32,7 +32,7 @@ Deno.serve(async (req: Request) => {
 
     const [grantRows, complianceRows] = await Promise.all([
       allRows(supabase.from('tracked_grants').select(GRANT_COLUMNS).eq('user_id', userId)),
-      allRows(supabase.from('compliance_requirements').select('id, tracked_grant_id, status, due_date').eq('user_id', userId)),
+      allRows(userClient(token).from('compliance_requirements').select('id, tracked_grant_id, status, due_date').eq('user_id', userId)),
     ]);
     if (grantRows.error) throw grantRows.error;
     if (complianceRows.error) throw complianceRows.error;

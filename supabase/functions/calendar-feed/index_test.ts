@@ -15,21 +15,25 @@ const TABLES: Record<string, any> = {
   tracked_grants: [{ id: "g", project_id: "p", funder_name: "Smith, Jones; Co\r\nTrust", grant_title: "Arts\rFund", amount: "5000", deadline: "2030-01-02", pipeline_statuses: { user_id: "me", name: "Planned" } }],
   tasks: [{ id: "t", title: "Call\u2028them", description: "one\ntwo\\three", due_date: "2030-01-03", tracked_grants: null },
     { id: "t2", title: "Tab\there", description: "Ask", due_date: "2030-01-03", tracked_grants: { user_id: "me", funder_name: "Smith" } }],
+  project_permission: [{ owner_id: "me", permission: "owner" }],
   compliance_requirements: [{ id: "c", project_id: "p", title: "Year\u0085end\u0007", type: "audit", status: "upcoming", due_date: "2030-01-04", tracked_grants: null }],
 };
 
-Deno.test("each detail of an event stays on its own line, with its line breaks kept", async () => {
+async function feed(tables: typeof TABLES) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const table = new URL(new Request(input, init).url).pathname.split("/").pop()!;
-    return Promise.resolve(new Response(JSON.stringify(TABLES[table] ?? null), { headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify(tables[table] ?? null), { headers: { "Content-Type": "application/json" } }));
   };
-  let body: string;
   try {
-    body = await (await handler(new Request("http://fn.test/?token=t"))).text();
+    return await (await handler(new Request("http://fn.test/?token=t"))).text();
   } finally {
     globalThis.fetch = realFetch;
   }
+}
+
+Deno.test("each detail of an event stays on its own line, with its line breaks kept", async () => {
+  const body = await feed(TABLES);
   const lines = body.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/);
   assertEquals(lines.length, body.split("\r\n").length);
   assertEquals(lines.filter((l) => /^(X-WR-CALNAME|SUMMARY|DESCRIPTION):/.test(l) && !/ in 7 days$| tomorrow$/.test(l)), [
@@ -43,4 +47,10 @@ Deno.test("each detail of an event stays on its own line, with its line breaks k
     "SUMMARY:REPORT DUE: Year\\nend",
     "DESCRIPTION:Type: Audit\\nStatus: upcoming\\nView: https://fundermatch.org/projects/p",
   ]);
+});
+
+Deno.test("a calendar has the requirements of the projects its owner can see", async () => {
+  assertEquals((await feed(TABLES)).includes("UID:compliance-c@"), true);
+  const other = await feed({ ...TABLES, project_permission: [{ owner_id: "o", permission: null }] });
+  assertEquals([other.includes("UID:compliance-"), other.includes("UID:task-t@")], [false, true]);
 });

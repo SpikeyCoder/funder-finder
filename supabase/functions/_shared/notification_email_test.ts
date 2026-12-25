@@ -114,9 +114,11 @@ Deno.test("a failure is logged, not thrown", async () => {
 
 Deno.test("an email that is no longer true is not sent, and a task's is up to date", async () => {
   // deno-lint-ignore no-explicit-any
-  const now = (type: string, payload: any, row: unknown) => {
-    const q = { select: () => q, eq: () => q, maybeSingle: () => Promise.resolve({ data: row, error: null }) };
-    return currentPayload({ from: () => q }, { type, user_id: "me", payload });
+  const now = (type: string, payload: any, row: unknown, permission: string | null = "edit") => {
+    const asked: string[] = [];
+    const q = { select: () => q, eq: (column: string, value: string) => (asked.push(`${column}=${value}`), q), maybeSingle: () => Promise.resolve({ data: type === "report_reminder" && asked.join() !== "id=r,user_id=me" ? null : row, error: null }) };
+    const rpc = () => Promise.resolve({ data: [{ owner_id: "o", permission }], error: null });
+    return currentPayload({ from: () => q, rpc }, { type, user_id: "me", payload });
   };
   const task = { title: "New", due_date: "2027-01-12", status: "todo", assignee_user_id: "me" };
   const queued = { task_id: "t", by: "a@b.org", task_title: "Old", due_date: "2027-01-05" };
@@ -130,5 +132,14 @@ Deno.test("an email that is no longer true is not sent, and a task's is up to da
   assertEquals(await now("grant_changed", deadline, { deadline: null }), deadline);
   assertEquals(await now("grant_changed", deadline, { deadline: "2027-01-05" }), null);
   assertEquals(await now("grant_changed", deadline, null), null);
+  const requirement = { title: "New", due_date: "2027-01-05", status: "upcoming", project_id: "p" };
+  const report = { requirement_id: "r", report_title: "Old", due_date: "2027-01-05", days_until: 7 };
+  for (const permission of ["owner", "edit", "view"]) {
+    assertEquals(await now("report_reminder", report, requirement, permission), { ...report, report_title: "New" });
+  }
+  for (const gone of [null, { ...requirement, status: "submitted" }, { ...requirement, status: "approved" }, { ...requirement, due_date: "2027-01-06" }]) {
+    assertEquals(await now("report_reminder", report, gone), null);
+  }
+  assertEquals(await now("report_reminder", report, requirement, null), null);
   assertEquals(await now("new_match", { new_count: 1 }, null), { new_count: 1 });
 });
