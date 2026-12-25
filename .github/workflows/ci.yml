@@ -38,7 +38,7 @@ jobs:
         run: >-
           npx --yes deno@2.9.6 test --no-lock --node-modules-dir=none --allow-env
           supabase/functions/monitor-report supabase/functions/monitor-sweep supabase/functions/purge-grant-uploads
-          supabase/functions/lookup-funder-website supabase/functions/calendar-feed
+          supabase/functions/lookup-funder-website supabase/functions/fetch-grant-deadline supabase/functions/calendar-feed
           supabase/functions/process-organization-requests supabase/functions/request-organization supabase/functions/_shared/upload_text_test.ts
           supabase/functions/_shared/cron_auth_test.ts supabase/functions/_shared/trello_test.ts
           supabase/functions/_shared/rest_test.ts supabase/functions/_shared/rate_limit_test.ts

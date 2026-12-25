@@ -281,7 +281,7 @@ async function detectDeadlineChanges(supabase: any): Promise<number> {
 //   (b) is NOT in a terminal pipeline status (awarded/rejected)
 //   (c) was last synced > 24h ago (or never)
 // we call the fetch-grant-deadline edge function (Claude-Haiku-backed
-// scraper). When the extractor returns a high/medium-confidence date
+// scraper). When the extractor is sure of a date
 // that differs from the current deadline, we write it; the
 // track_deadline_change DB trigger then snapshots previous_deadline so
 // detectDeadlineChanges() will queue an alert in the same cron tick.
@@ -325,8 +325,8 @@ async function syncDeadlinesFromUrls(supabase: any): Promise<number> {
   let synced = 0;
 
   for (const grant of grants) {
-    let extracted: { deadline: string | null; confidence: string; notes: string } = {
-      deadline: null, confidence: 'error', notes: '',
+    let extracted: { deadline: string | null; confidence: string; notes: string; sure: boolean } = {
+      deadline: null, confidence: 'error', notes: '', sure: false,
     };
 
     try {
@@ -334,7 +334,7 @@ async function syncDeadlinesFromUrls(supabase: any): Promise<number> {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`,
+          'X-Cron-Secret': Deno.env.get('CRON_SECRET') || '',
         },
         body: JSON.stringify({
           url: grant.grant_url,
@@ -347,6 +347,7 @@ async function syncDeadlinesFromUrls(supabase: any): Promise<number> {
           deadline: typeof data.deadline === 'string' ? data.deadline : null,
           confidence: typeof data.confidence === 'string' ? data.confidence : 'none',
           notes: typeof data.notes === 'string' ? data.notes : '',
+          sure: data.sure === true,
         };
       } else {
         extracted.notes = `Extractor returned HTTP ${resp.status}`;
@@ -362,13 +363,13 @@ async function syncDeadlinesFromUrls(supabase: any): Promise<number> {
       deadline_sync_note: extracted.notes?.slice(0, 500) || null,
     };
 
-    // Only write deadline when high/medium confidence and it actually differs.
-    // Low/none confidence is recorded as a sync attempt but we don't overwrite
-    // a user-curated date with a speculative one.
+    // Only write a deadline the page states and that hasn't passed. Any other is
+    // recorded as a sync attempt but we don't overwrite a user-curated date with
+    // a speculative one.
     if (
       extracted.deadline &&
       /^\d{4}-\d{2}-\d{2}$/.test(extracted.deadline) &&
-      ['high', 'medium'].includes(extracted.confidence) &&
+      extracted.sure &&
       extracted.deadline !== grant.deadline
     ) {
       updates.deadline = extracted.deadline;
