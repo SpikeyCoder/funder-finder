@@ -34,8 +34,12 @@ function formatDate(dateStr: string): string {
   return dateStr.replace(/-/g, '');
 }
 
+/** Text as a calendar file holds it: on one line, with each line break written \n. */
 function escapeIcs(text: string): string {
-  return text.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  return text
+    .replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,')
+    .replace(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/g, '\\n')
+    .replace(/[^\P{Cc}\t]/gu, '');
 }
 
 // ---------------------------------------------------------------------------
@@ -127,8 +131,8 @@ Deno.serve(async (req: Request) => {
       const summary = escapeIcs(`DEADLINE: ${g.funder_name}${g.grant_title ? ' - ' + g.grant_title : ''}`);
       const description = escapeIcs(
         `Status: ${status}` +
-        (g.amount ? `\\nAmount: $${parseFloat(g.amount).toLocaleString()}` : '') +
-        `\\nView: https://fundermatch.org/projects/${g.project_id}`
+        (g.amount ? `\nAmount: $${parseFloat(g.amount).toLocaleString()}` : '') +
+        `\nView: https://fundermatch.org/projects/${g.project_id}`
       );
 
       events.push(
@@ -162,10 +166,10 @@ Deno.serve(async (req: Request) => {
       for (const t of tasks) {
         const grantInfo = ownGrant(t);
         const summary = escapeIcs(`TASK: ${t.title}`);
-        const description = escapeIcs(
-          (grantInfo ? `Grant: ${grantInfo.funder_name}${grantInfo.grant_title ? ' - ' + grantInfo.grant_title : ''}` : '') +
-          (t.description ? `\\n${t.description}` : '')
-        );
+        const description = escapeIcs([
+          grantInfo && `Grant: ${grantInfo.funder_name}${grantInfo.grant_title ? ' - ' + grantInfo.grant_title : ''}`,
+          t.description,
+        ].filter(Boolean).join('\n'));
 
         events.push(
           `BEGIN:VEVENT\r\n` +
