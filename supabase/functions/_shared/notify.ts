@@ -70,15 +70,19 @@ export async function currentPayload(
     if (!task || task.status === 'done' || task.assignee_user_id !== user_id) return null;
     return { ...payload, task_title: task.title, due_date: task.due_date };
   }
+  if (type === 'address_reminder') {
+    const { data: by, error } = await supabase
+      .rpc('address_reminder_from', { _task: payload.task_id, _email: email, _due: payload.due_date });
+    if (error) throw error;
+    return by ? { ...payload, by } : null;
+  }
   if (type === 'task_reminder') {
     const { data: task, error } = await supabase
-      .from('tasks').select('title, due_date, status, project_id, user_id, assignee_user_id, assignee_email, assignee_was_teammate')
+      .from('tasks').select('title, due_date, status, project_id, user_id, assignee_user_id')
       .eq('id', payload.task_id).maybeSingle();
     if (error) throw error;
     if (!task || task.status === 'done' || task.due_date !== payload.due_date) return null;
-    // Someone who can't open the project is not told the task's title
-    if (!user_id) return task.assignee_email === email && !task.assignee_user_id && !task.assignee_was_teammate ? payload : null;
-    if (![task.user_id, task.assignee_user_id].includes(user_id)) return null;
+    if (!user_id || ![task.user_id, task.assignee_user_id].includes(user_id)) return null;
     if (!await projectAccess(supabase, task.project_id, user_id)) return null;
     return { ...payload, task_title: task.title };
   }

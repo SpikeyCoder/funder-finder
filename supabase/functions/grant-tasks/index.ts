@@ -113,6 +113,7 @@ Deno.serve(async (req: Request) => {
         description: description || null,
         assignee_email: assignee_email || null,
         assignee_user_id: await assigneeId(supabase, access.projectId, assignee_email),
+        assigned_by: assignee_email ? userId : null,
         due_date: due_date || null,
         status: 'todo',
       }).select().single();
@@ -128,7 +129,7 @@ Deno.serve(async (req: Request) => {
       const problem = taskProblem(body.title, body.assignee_email);
       if (problem) return errorResponse(req, problem);
       const { data: existing, error: existingError } = await supabase
-        .from('tasks').select('project_id, assignee_user_id').eq('id', taskId).maybeSingle();
+        .from('tasks').select('project_id, assignee_user_id, assignee_email, assigned_by').eq('id', taskId).maybeSingle();
       if (existingError) return errorResponse(req, sanitiseError(existingError), 500);
       const access = existing && await projectAccess(supabase, existing.project_id, userId);
       if (!access) return errorResponse(req, 'Task not found', 404);
@@ -142,6 +143,8 @@ Deno.serve(async (req: Request) => {
       if (body.assignee_email !== undefined) {
         updates.assignee_email = body.assignee_email || null;
         updates.assignee_user_id = await assigneeId(supabase, access.projectId, body.assignee_email);
+        const same = body.assignee_email?.toLowerCase() === existing.assignee_email?.toLowerCase();
+        updates.assigned_by = !body.assignee_email ? null : same && existing.assigned_by || userId;
       }
       if (body.due_date !== undefined) updates.due_date = body.due_date || null;
       if (body.status !== undefined) updates.status = body.status;

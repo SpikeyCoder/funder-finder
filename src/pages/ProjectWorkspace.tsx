@@ -2292,6 +2292,7 @@ export default function ProjectWorkspace() {
                         placeholder="Assignee (optional)"
                         className="min-w-0 bg-[#0d1117] border border-[#30363d] rounded-lg px-2 py-1.5 text-white text-xs flex-1" />
                     </div>
+                    {newTaskAssignee.trim() && <p className="text-xs text-gray-400">If they can&rsquo;t open this project, we email them your address and the due date 3 days and 1 day before.</p>}
                   </div>
                   {taskError && <p role="alert" className="text-xs text-red-400">{taskError}</p>}
                 </div>

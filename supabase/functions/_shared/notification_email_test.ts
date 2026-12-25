@@ -31,6 +31,24 @@ Deno.test("reminders say what is due and when, whichever way they were queued", 
   assert(!task.includes("Due") && !task.includes("Grant ") && !task.includes("undefined"), task);
 });
 
+Deno.test("a reminder to an address says who gave them the task, not what it is, and links to no project", () => {
+  const { subject, html } = notificationEmail("address_reminder", { task_id: "t", by: "<b>@a.org", due_date: "2027-01-05", days_until: 1 });
+  assertEquals(subject, "[FunderMatch] You have a task due tomorrow");
+  for (const part of ["&lt;b&gt;@a.org gave you a task", "Tue, Jan 5, 2027", 'href="https://fundermatch.org/"', "your address is on the task"]) assertEquals([part, html.includes(part)], [part, true]);
+  for (const part of ["/projects/", "/settings", "undefined"]) assertEquals([part, html.includes(part)], [part, false]);
+});
+
+Deno.test("a reminder to an address asks the database who it is from, and is not sent without an answer", async () => {
+  const payload = { task_id: "t", assigned_by: "o", due_date: "2027-01-05", days_until: 1 };
+  const now = (by: string | null) => currentPayload({
+    rpc: (name: string, args: unknown) => {
+      assertEquals([name, args], ["address_reminder_from", { _task: "t", _email: "me@b.org", _due: "2027-01-05" }]);
+      return Promise.resolve({ data: by, error: null });
+    },
+  }, { type: "address_reminder", user_id: null, email: "me@b.org", payload });
+  assertEquals([await now("o@a.org"), await now(null)], [{ ...payload, by: "o@a.org" }, null]);
+});
+
 Deno.test("new matches are counted, with the funders' scores", () => {
   const got = notificationEmail("new_match", { link, project_name: "Gardens", new_count: 3, top_matches: [{ funder_name: "Oak", match_score: 91.6 }, { funder_name: "Elm", match_score: null }] });
   assertEquals(got.subject, "[FunderMatch] 3 new funder matches for Gardens");
@@ -149,11 +167,7 @@ Deno.test("an email that is no longer true is not sent, and a task's is up to da
     assertEquals(await now("task_reminder", reminder, gone), null);
   }
   assertEquals(await now("task_reminder", reminder, mine, null), null);
-  const outside = { ...mine, assignee_user_id: null, assignee_email: "me@b.org" };
-  assertEquals(await now("task_reminder", reminder, outside, null, null), reminder);
-  for (const gone of [null, { ...outside, status: "done" }, { ...outside, due_date: null }, { ...outside, assignee_email: "them@b.org" }, { ...outside, assignee_email: null }, { ...outside, assignee_user_id: "me" }, { ...outside, assignee_was_teammate: true }]) {
-    assertEquals(await now("task_reminder", reminder, gone, null, null), null);
-  }
+  assertEquals(await now("task_reminder", reminder, { ...mine, assignee_user_id: null }, null, null), null);
   const status = { grant_id: "g", field: "status", value: "Won" }, deadline = { grant_id: "g", field: "deadline", value: null };
   assertEquals(await now("grant_changed", status, { pipeline_statuses: { name: "Won" } }), status);
   assertEquals(await now("grant_changed", status, { pipeline_statuses: { name: "Lost" } }), null);

@@ -359,7 +359,7 @@ async function processQueue(supabase: any): Promise<number> {
     if (tried === PER_RUN) break;
     if (emailsOff.has(notification.user_id)) continue;
     // A reminder says how many days are left, so one queued on an earlier day (UTC) is out of date
-    const isReminder = ['deadline_reminder', 'task_reminder', 'report_reminder'].includes(notification.type);
+    const isReminder = ['deadline_reminder', 'task_reminder', 'address_reminder', 'report_reminder'].includes(notification.type);
     if (isReminder && new Date(notification.scheduled_for) < startOfToday) continue;
     let payload;
     try {
