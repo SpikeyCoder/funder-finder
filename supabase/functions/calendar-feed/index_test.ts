@@ -26,14 +26,16 @@ async function feed(tables: typeof TABLES) {
     return Promise.resolve(new Response(JSON.stringify(tables[table] ?? null), { headers: { "Content-Type": "application/json" } }));
   };
   try {
-    return await (await handler(new Request("http://fn.test/?token=t"))).text();
+    const text = await (await handler(new Request("http://fn.test/?token=t"))).text();
+    // As the bytes that are sent: half a character does not survive them
+    return new TextDecoder().decode(new TextEncoder().encode(text));
   } finally {
     globalThis.fetch = realFetch;
   }
 }
 
 Deno.test("each detail of an event stays on its own line, with its line breaks kept", async () => {
-  const body = await feed(TABLES);
+  const body = (await feed(TABLES)).replaceAll("\r\n ", "");
   const lines = body.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/);
   assertEquals(lines.length, body.split("\r\n").length);
   assertEquals(lines.filter((l) => /^(X-WR-CALNAME|SUMMARY|DESCRIPTION):/.test(l) && !/ in 7 days$| tomorrow$/.test(l)), [
@@ -53,4 +55,15 @@ Deno.test("a calendar has the requirements of the projects its owner can see", a
   assertEquals((await feed(TABLES)).includes("UID:compliance-c@"), true);
   const other = await feed({ ...TABLES, project_permission: [{ owner_id: "o", permission: null }] });
   assertEquals([other.includes("UID:compliance-"), other.includes("UID:task-t@")], [false, true]);
+});
+
+Deno.test("the file is one every calendar app can read", async () => {
+  const title = "Éts" + "🎓".repeat(60);
+  const body = await feed({ ...TABLES, tasks: [{ ...TABLES.tasks[0], title }] });
+  assertEquals(body.split("\r\n").filter((l) => new TextEncoder().encode(l).length > 75), []);
+  assertEquals(body.replaceAll("\r\n ", "").includes(`SUMMARY:TASK: ${title}\r\n`), true);
+  const events = body.split("BEGIN:VEVENT").slice(1);
+  assertEquals(events.map((e) => /\r\nDTSTAMP:\d{8}T\d{6}Z\r\n/.test(e)), [true, true, true]);
+  const empty = await feed({ ...TABLES, tracked_grants: [], tasks: [], compliance_requirements: [] });
+  assertEquals(empty.includes("\r\n\r\n"), false);
 });
