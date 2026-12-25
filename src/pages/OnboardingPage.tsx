@@ -6,6 +6,7 @@ import { ArrowRight, ArrowLeft, User, FolderPlus, Search, Bookmark, Sparkles } f
 import NavBar from '../components/NavBar';
 import OnboardingAdvisor from '../components/OnboardingAdvisor';
 import type { OrgProfile } from '../lib/onboardingAdvisor';
+import { updateMatches } from '../lib/updateMatches';
 import { SUPABASE_URL } from '../lib/supabaseProject';
 
 const ONBOARDING_URL = `${SUPABASE_URL}/functions/v1/onboarding`;
@@ -182,10 +183,16 @@ export default function OnboardingPage() {
           budget_max: parsedBudget,
           is_default: true,
         })
-        .select('id')
+        .select()
         .single();
 
       if (insertError) throw insertError;
+
+      // Find its funders while the user goes through the last steps. The
+      // project's page says so if this fails, or searches if it was cut short.
+      getEdgeFunctionHeaders()
+        .then((headers) => updateMatches(supabase, data, headers))
+        .catch((err) => console.warn('Match computation failed (non-blocking):', err));
 
       // Record the project on onboarding_progress so the dashboard knows
       // the user created their first project during onboarding.

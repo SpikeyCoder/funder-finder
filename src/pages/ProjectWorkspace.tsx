@@ -13,10 +13,9 @@ import { plainDraft } from '../lib/draftText';
 import { friendlyError } from '../lib/friendlyErrors';
 import type { PipelineStatus, TrackedGrant, GrantTask, ComplianceRequirement, ComplianceDeliverable, ComplianceAttachment } from '../types';
 import { SUPABASE_URL } from '../lib/supabaseProject';
-import { NTEE_CATEGORIES, nteeLabel, projectMission } from '../lib/nteeCategories';
-import { saveMatches } from '../lib/projectMatches';
+import { NTEE_CATEGORIES, nteeLabel } from '../lib/nteeCategories';
+import { lastUpdate, searchesOnOpening, updateMatches } from '../lib/updateMatches';
 
-const MATCH_FUNDERS_URL = `${SUPABASE_URL}/functions/v1/match-funders`;
 const SUGGEST_PEERS_URL = `${SUPABASE_URL}/functions/v1/suggest-peers`;
 const TRACKED_GRANTS_URL = `${SUPABASE_URL}/functions/v1/tracked-grants`;
 const PIPELINE_STATUSES_URL = `${SUPABASE_URL}/functions/v1/pipeline-statuses`;
@@ -156,8 +155,8 @@ export default function ProjectWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [computing, setComputing] = useState(false);
-  // The new project pages say so when they could not find or save its matches
-  const [matchesFailedFor, setMatchesFailedFor] = useState(location.state?.matchesFailed ? id : undefined);
+  // Whether the project had no saved matches when it loaded
+  const [noSavedMatches, setNoSavedMatches] = useState(false);
 
   // Grant detail drawer
   const [selectedGrant, setSelectedGrant] = useState<TrackedGrant | null>(null);
@@ -313,9 +312,10 @@ export default function ProjectWorkspace() {
       populateEditFields(projectData);
 
       setMatchesLoading(true);
-      const { data: matchesData } = await supabase
+      const { data: matchesData, error: matchesError } = await supabase
         .from('project_matches').select('*').eq('project_id', id).order('match_score', { ascending: false });
       setMatches(matchesData || []);
+      setNoSavedMatches(!matchesError && matchesData?.length === 0);
       setMatchesLoading(false);
 
       // Load tracked grants and pipeline statuses
@@ -448,39 +448,21 @@ export default function ProjectWorkspace() {
     if (!p || !id) return;
     const run = ++latestCompute.current;
     try {
-      setComputing(true); setMatchesLoading(true); setError(null); setMatchesFailedFor(undefined);
+      setComputing(true); setMatchesLoading(true); setError(null); setNoSavedMatches(false);
       const headers = await getEdgeFunctionHeaders();
-      const states = p.location_scope?.map(l => l.state) || [];
-
-      const res = await fetch(MATCH_FUNDERS_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({
-          mission: projectMission({ name: p.name, description: p.description, fields: p.fields_of_work, keywords: p.keywords }),
-          locationServed: states.join(', ') || undefined,
-          budgetBand: p.budget_min ? `${p.budget_min}-${p.budget_max || ''}` : undefined,
-        }),
-      });
-
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.error || `Match computation failed (${res.status})`);
-      }
-
-      const data = await res.json();
-      if (run !== latestCompute.current) return;
-      let saveError: unknown = null;
+      let updateError: unknown = null;
       try {
-        await saveMatches(supabase, id, Array.isArray(data.results) ? data.results : []);
+        await updateMatches(supabase, p, headers);
       } catch (err) {
-        saveError = err;
+        updateError = err;
       }
+      if (run !== latestCompute.current) return;
 
-      // Even after a failed save, show what is saved now
+      // Even after a failure, show what is saved now
       const { data: matchesData, error: loadError } = await supabase
         .from('project_matches').select('*').eq('project_id', id).order('match_score', { ascending: false });
       if (!loadError) setMatches(matchesData || []);
-      if (saveError || loadError) throw saveError || loadError;
+      if (updateError || loadError) throw updateError || loadError;
     } catch (err: any) {
       console.error('Error computing matches:', err);
       if (run === latestCompute.current) setError(err.message || 'Failed to compute matches.');
@@ -488,6 +470,11 @@ export default function ProjectWorkspace() {
       if (run === latestCompute.current) { setComputing(false); setMatchesLoading(false); }
     }
   };
+
+  // Onboarding's search may have been cut short, and older projects never had one
+  useEffect(() => {
+    if (id && activeTab === 'matches' && searchesOnOpening(id, isOwner, noSavedMatches)) computeMatches();
+  }, [id, activeTab, isOwner, noSavedMatches]);
 
   // Save a funder to the tracker (tracked_grants)
   const handleSaveFunder = async (funderEin: string, funderName: string) => {
@@ -1362,7 +1349,7 @@ export default function ProjectWorkspace() {
               ) : matches.length === 0 ? (
                 <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
                   <p className="text-gray-400">
-                    {matchesFailedFor === id
+                    {id && lastUpdate(id) === 'failed'
                       ? 'We could not get matches for this project. Press Compute Matches to try again.'
                       : 'No matches yet.'}
                   </p>
