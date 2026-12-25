@@ -4,6 +4,7 @@ import { Loader, CheckCircle, Circle, Clock, AlertTriangle, Plus, X } from 'luci
 import { useAuth } from '../contexts/AuthContext';
 import { getEdgeFunctionHeaders } from '../lib/supabase';
 import NavBar from '../components/NavBar';
+import NotLoaded from '../components/NotLoaded';
 import type { GrantTask, PortfolioGrant } from '../types';
 import { showDay } from '../lib/day';
 import { SUPABASE_URL } from '../lib/supabaseProject';
@@ -31,6 +32,7 @@ export default function MyTasksPage() {
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [tasks, setTasks] = useState<GroupedTasks>({ overdue: [], today: [], this_week: [], later: [], no_date: [], completed: [] });
 
   // FM-IC-DLN-003: create + assign tasks directly from the standalone tasks page.
@@ -50,12 +52,12 @@ export default function MyTasksPage() {
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(`${GRANT_TASKS_URL}?my_tasks=true`, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        setTasks(data);
-      }
+      if (!res.ok) throw new Error(`Tasks failed to load: ${res.status}`);
+      setTasks(await res.json());
+      setFailed(false);
     } catch (err) {
       console.error('Error loading tasks:', err);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -285,7 +287,9 @@ export default function MyTasksPage() {
             </div>
           )}
 
-          {allEmpty ? (
+          {failed && <NotLoaded what="tasks" onRetry={loadTasks} />}
+
+          {allEmpty ? !failed && (
             <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-8 text-center">
               <CheckCircle size={32} className="mx-auto text-gray-400 mb-3" />
               <p className="text-gray-400">No tasks yet.</p>

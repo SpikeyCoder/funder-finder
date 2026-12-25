@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { ArrowLeft, Save, Loader, Users, RefreshCw, Plus, Download, Upload, X, CheckCircle, Clock, AlertTriangle, ExternalLink, Trash2, ClipboardList, Calendar, Paperclip, Sparkles, ChevronDown, Circle, Check } from 'lucide-react';
-import GrantsNotLoaded from '../components/GrantsNotLoaded';
+import NotLoaded from '../components/NotLoaded';
 import ShowMore, { ROWS_AT_ONCE } from '../components/ShowMore';
 import ScrollRegion from '../components/ScrollRegion';
 import { useAuth } from '../contexts/AuthContext';
@@ -1222,7 +1222,7 @@ export default function ProjectWorkspace() {
           </div>
 
           {error && <div role="alert" aria-live="polite" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{friendlyError(error)}</div>}
-          {trackerFailed && !trackerLoading && <GrantsNotLoaded onRetry={loadTrackerData} />}
+          {trackerFailed && !trackerLoading && <NotLoaded what="grants" onRetry={loadTrackerData} />}
 
           {/* Tabs */}
           <nav ref={tabsRef} aria-label="Project sections" className="mb-6 overflow-x-auto">

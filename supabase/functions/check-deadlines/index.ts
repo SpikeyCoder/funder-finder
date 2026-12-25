@@ -78,12 +78,12 @@ if (!cronAuthorized(req, Deno.env.get('CRON_SECRET') || '')) {
 });
 
 async function scheduleDeadlineReminders(supabase: any): Promise<number> {
-  const { data: prefs } = await supabase
+  const { data: prefs, error: prefsError } = await allRows(supabase
     .from('notification_preferences')
-    .select('user_id, deadline_reminders')
-    .eq('email_enabled', true);
+    .select('id, user_id, deadline_reminders')
+    .eq('email_enabled', true));
 
-  if (!prefs || prefs.length === 0) return 0;
+  if (prefsError) { sanitiseError(prefsError); return 0; }
 
   let scheduled = 0;
   const today = new Date();
@@ -145,12 +145,12 @@ async function scheduleDeadlineReminders(supabase: any): Promise<number> {
 }
 
 async function scheduleTaskReminders(supabase: any): Promise<number> {
-  const { data: prefs } = await supabase
+  const { data: prefs, error: prefsError } = await allRows(supabase
     .from('notification_preferences')
-    .select('user_id, task_reminders')
-    .eq('email_enabled', true);
+    .select('id, user_id, task_reminders')
+    .eq('email_enabled', true));
 
-  if (!prefs || prefs.length === 0) return 0;
+  if (prefsError) { sanitiseError(prefsError); return 0; }
 
   let scheduled = 0;
   const today = new Date();

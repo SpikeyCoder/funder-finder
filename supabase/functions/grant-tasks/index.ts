@@ -2,6 +2,7 @@
 // Auth: see _shared/auth.ts. Reads run as the caller; writes use the
 // service-role client once the caller's access to the project is checked.
 
+import { allRows, soonestDue } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { sanitiseError } from "../_shared/errors.ts";
@@ -65,34 +66,33 @@ Deno.serve(async (req: Request) => {
       const grantId = url.searchParams.get('grant_id');
       const myTasks = url.searchParams.get('my_tasks') === 'true';
       if (myTasks) {
-        const { data: tasks, error } = await userClient(token)
+        const { data: tasks, error } = await allRows(userClient(token)
           .from('tasks')
           .select('*, tracked_grants(funder_name, grant_title, deadline), projects(name)')
-          .or(`user_id.eq.${userId},assignee_user_id.eq.${userId}`)
-          .order('due_date', { ascending: true, nullsFirst: false });
+          .or(`user_id.eq.${userId},assignee_user_id.eq.${userId}`));
         if (error) return errorResponse(req, sanitiseError(error), 500);
+        tasks.sort(soonestDue);
         const now = new Date();
         const today = now.toISOString().split('T')[0];
         const weekEnd = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
         const grouped = {
-          overdue: (tasks || []).filter((t: any) => t.is_overdue && t.status !== 'done'),
-          today: (tasks || []).filter((t: any) => t.due_date === today && t.status !== 'done' && !t.is_overdue),
-          this_week: (tasks || []).filter((t: any) => t.due_date && t.due_date > today && t.due_date <= weekEnd && t.status !== 'done'),
-          later: (tasks || []).filter((t: any) => t.due_date && t.due_date > weekEnd && t.status !== 'done'),
-          no_date: (tasks || []).filter((t: any) => !t.due_date && t.status !== 'done'),
-          completed: (tasks || []).filter((t: any) => t.status === 'done'),
+          overdue: tasks.filter((t: any) => t.is_overdue && t.status !== 'done'),
+          today: tasks.filter((t: any) => t.due_date === today && t.status !== 'done' && !t.is_overdue),
+          this_week: tasks.filter((t: any) => t.due_date && t.due_date > today && t.due_date <= weekEnd && t.status !== 'done'),
+          later: tasks.filter((t: any) => t.due_date && t.due_date > weekEnd && t.status !== 'done'),
+          no_date: tasks.filter((t: any) => !t.due_date && t.status !== 'done'),
+          completed: tasks.filter((t: any) => t.status === 'done'),
         };
         return jsonResponse(req, grouped);
       }
       if (grantId) {
-        const { data: tasks, error } = await userClient(token)
+        const { data: tasks, error } = await allRows(userClient(token)
           .from('tasks')
           .select('*')
-          .eq('tracked_grant_id', grantId)
-          .order('is_overdue', { ascending: false })
-          .order('due_date', { ascending: true, nullsFirst: false });
+          .eq('tracked_grant_id', grantId));
         if (error) return errorResponse(req, sanitiseError(error), 500);
-        return jsonResponse(req, tasks || []);
+        tasks.sort((a, b) => Number(b.is_overdue) - Number(a.is_overdue) || soonestDue(a, b));
+        return jsonResponse(req, tasks);
       }
       return errorResponse(req, 'grant_id or my_tasks=true required');
     }

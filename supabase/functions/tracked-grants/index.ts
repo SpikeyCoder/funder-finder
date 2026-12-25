@@ -3,7 +3,7 @@
 // service-role client filtered by user_id. Replaces the supabase.auth.getUser()
 // flow that was unreliable in the Edge runtime.
 
-import { allRows, newestFirst } from "../_shared/all_rows.ts";
+import { allRows, newestFirst, soonestDue } from "../_shared/all_rows.ts";
 import { authFromRequest, adminClient, statusForAuthError, userClient } from "../_shared/auth.ts";
 import { corsHeaders as _corsHeaders } from "../_shared/cors.ts";
 import { cell } from "../_shared/csv.ts";
@@ -162,11 +162,11 @@ Deno.serve(async (req: Request) => {
           .single();
         if (error || !grant) return errorResponse(req, 'Grant not found', 404);
 
-        const { data: tasks } = await userClient(token)
+        const { data: tasks, error: tasksError } = await allRows(userClient(token)
           .from('tasks')
           .select('*')
-          .eq('tracked_grant_id', grantId)
-          .order('due_date', { ascending: true, nullsFirst: false });
+          .eq('tracked_grant_id', grantId));
+        if (tasksError) return errorResponse(req, sanitiseError(tasksError), 500, { stage });
 
         const { data: history } = await supabase
           .from('grant_status_history')
@@ -174,7 +174,7 @@ Deno.serve(async (req: Request) => {
           .eq('tracked_grant_id', grantId)
           .order('changed_at', { ascending: false });
 
-        return jsonResponse(req, { ...grant, tasks: tasks || [], history: history || [] });
+        return jsonResponse(req, { ...grant, tasks: tasks.sort(soonestDue), history: history || [] });
       }
 
       stage = 'list';
