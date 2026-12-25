@@ -83,6 +83,7 @@ const FUNDING_TYPES = [
   { value: 'capacity_building', label: 'Capacity Building' },
 ];
 
+type GrantStatus = Pick<TrackedGrant, 'status_id' | 'pipeline_statuses'>;
 type TabType = 'matches' | 'tracker' | 'calendar' | 'peers' | 'settings';
 
 // Format currency amounts
@@ -186,7 +187,8 @@ export default function ProjectWorkspace() {
 
   // CSV import modal
   const [csvImportOpen, setCsvImportOpen] = useState(false);
-  const statusUpdateInFlight = useRef(false);
+  // Statuses being saved, by grant: the one chosen last, the last one saved, and the saving
+  const statusChanges = useRef(new Map<string, { chosen: GrantStatus; saved: GrantStatus; saves: Promise<void> }>());
 
   // Task creation
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -267,6 +269,8 @@ export default function ProjectWorkspace() {
   // The grant the drawer is about, for answers that arrive after it changes
   const openGrantId = useRef<string | null>(null);
   const closeDrawer = useCallback(() => {
+    // Save what is being typed: a box taken off the page while in use doesn't
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     // Its messages have been seen; notes keep theirs, as their text is still waiting
     setUnsaved(prev => prev.filter(u => u.grantId !== openGrantId.current || u.key.startsWith('notes:')));
     setDrawerVisible(false);
@@ -333,12 +337,7 @@ export default function ProjectWorkspace() {
       setProject(projectData);
       populateEditFields(projectData);
 
-      setMatchesLoading(true);
-      const { data: matchesData, error: matchesError } = await supabase
-        .from('project_matches').select('*').eq('project_id', id).order('match_score', { ascending: false });
-      setMatches(matchesData || []);
-      setNoSavedMatches(!matchesError && matchesData?.length === 0);
-      setMatchesLoading(false);
+      await loadMatches();
 
       // Load tracked grants and pipeline statuses
       loadTrackerData();
@@ -354,7 +353,20 @@ export default function ProjectWorkspace() {
     }
   };
 
+  const matchesFailed = useRef(false);
+  const loadMatches = async () => {
+    setMatchesLoading(true);
+    const { data: matchesData, error: matchesError } = await supabase
+      .from('project_matches').select('*').eq('project_id', id).order('match_score', { ascending: false });
+    matchesFailed.current = !!matchesError;
+    if (matchesData) setMatches(matchesData);
+    setNoSavedMatches(!matchesError && matchesData?.length === 0);
+    setMatchesLoading(false);
+  };
+
   const loadTrackerData = useCallback(async () => {
+    const load = latestLoad.current[TRACKED_GRANTS_URL] = (latestLoad.current[TRACKED_GRANTS_URL] ?? 0) + 1;
+    const isLatest = () => latestLoad.current[TRACKED_GRANTS_URL] === load;
     setTrackerLoading(true);
     try {
       const headers = await getEdgeFunctionHeaders();
@@ -367,17 +379,25 @@ export default function ProjectWorkspace() {
       }
 
       // Load tracked grants for this project
-      const grantsRes = await fetch(`${TRACKED_GRANTS_URL}?project_id=${id}`, { headers });
-      if (!grantsRes.ok) throw new Error(`Grants failed to load: ${grantsRes.status}`);
-      const data = await grantsRes.json();
+      let data, saves;
+      do {
+        // Again if a change was saved meanwhile, as this may not have it
+        saves = savesMade.current[TRACKED_GRANTS_URL];
+        const grantsRes = await fetch(`${TRACKED_GRANTS_URL}?project_id=${id}`, { headers });
+        // No longer a project they can open
+        if (grantsRes.status === 404) setProject(null);
+        if (!grantsRes.ok) throw new Error(`Grants failed to load: ${grantsRes.status}`);
+        data = await grantsRes.json();
+      } while (isLatest() && saves !== savesMade.current[TRACKED_GRANTS_URL]);
+      if (!isLatest()) return;
       setTeamCanEdit(data.can_edit === true);
-      if (!statusUpdateInFlight.current) setTrackedGrants(data.grants || []);
+      setTrackedGrants((data.grants || []).filter((g: TrackedGrant) => !removedGrants.current.has(g.id)).map((g: TrackedGrant) => ({ ...g, ...statusChanges.current.get(g.id)?.chosen })));
       setTrackerFailed(false);
     } catch (err) {
       console.error('Error loading tracker:', err);
-      setTrackerFailed(true);
+      if (isLatest()) setTrackerFailed(true);
     } finally {
-      setTrackerLoading(false);
+      if (isLatest()) setTrackerLoading(false);
     }
   }, [id]);
 
@@ -484,6 +504,7 @@ export default function ProjectWorkspace() {
       // Even after a failure, show what is saved now
       const { data: matchesData, error: loadError } = await supabase
         .from('project_matches').select('*').eq('project_id', id).order('match_score', { ascending: false });
+      matchesFailed.current = !!loadError;
       if (!loadError) setMatches(matchesData || []);
       if (updateError || loadError) throw updateError || loadError;
     } catch (err: any) {
@@ -523,43 +544,29 @@ export default function ProjectWorkspace() {
     }
   };
 
-  // Update grant status
-  const handleUpdateGrantStatus = async (grantId: string, statusId: string) => {
-    // Capture the previous status_id for this grant so we can revert on failure
-    // without relying on a stale snapshot of the entire array.
-    const previousStatusId = trackedGrants.find(g => g.id === grantId)?.status_id;
-    const previousPipelineStatuses = trackedGrants.find(g => g.id === grantId)?.pipeline_statuses;
-    // Optimistic update
-    const newPipelineStatus = pipelineStatuses.find(s => s.id === statusId);
-    const showInDrawer = (status_id?: string) => setSelectedGrant(prev => prev?.id === grantId && status_id ? { ...prev, status_id } : prev);
-    showInDrawer(statusId);
+  // Update grant status: shown at once, saved one at a time for each grant, and back to the last one saved if the latest fails
+  const handleUpdateGrantStatus = (grantId: string, statusId: string) => {
+    const grant = trackedGrants.find(g => g.id === grantId);
+    if (!grant) return;
+    const show = (status: GrantStatus) => {
+      setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, ...status } : g));
+      setSelectedGrant(prev => prev?.id === grantId ? { ...prev, ...status } : prev);
+    };
+    const chosen: GrantStatus = { status_id: statusId, pipeline_statuses: pipelineStatuses.find(s => s.id === statusId) ?? grant.pipeline_statuses };
+    const waiting = statusChanges.current.get(grantId);
+    const saved = waiting?.saved ?? { status_id: grant.status_id, pipeline_statuses: grant.pipeline_statuses };
+    show(chosen);
     markSaved(`status:${grantId}`);
-    setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, status_id: statusId, pipeline_statuses: newPipelineStatus ? { name: newPipelineStatus.name, slug: newPipelineStatus.slug, color: newPipelineStatus.color, is_terminal: newPipelineStatus.is_terminal } : g.pipeline_statuses } : g));
-    statusUpdateInFlight.current = true;
-    try {
-      const headers = await getEdgeFunctionHeaders();
-      const res = await fetch(TRACKED_GRANTS_URL, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ id: grantId, status_id: statusId }),
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        setError(errBody.error || `Failed to update status (HTTP ${res.status})`);
-        // Revert optimistic update using functional updater to avoid stale closure
-        setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, status_id: previousStatusId ?? g.status_id, pipeline_statuses: previousPipelineStatuses ?? g.pipeline_statuses } : g));
-        showInDrawer(previousStatusId);
-        markUnsaved(`status:${grantId}`, grantId);
-      }
-    } catch (err) {
-      console.error('Error updating grant status:', err);
-      setError(err instanceof Error ? err.message : 'Failed to update grant status');
-      setTrackedGrants(prev => prev.map(g => g.id === grantId ? { ...g, status_id: previousStatusId ?? g.status_id, pipeline_statuses: previousPipelineStatuses ?? g.pipeline_statuses } : g));
-      showInDrawer(previousStatusId);
-      markUnsaved(`status:${grantId}`, grantId);
-    } finally {
-      statusUpdateInFlight.current = false;
-    }
+    const saves = (waiting?.saves ?? Promise.resolve()).then(async () => {
+      const ok = await saveChange(TRACKED_GRANTS_URL, { id: grantId, status_id: statusId });
+      const change = statusChanges.current.get(grantId)!;
+      if (ok) change.saved = chosen;
+      if (change.chosen !== chosen) return;
+      statusChanges.current.delete(grantId);
+      show(change.saved);
+      if (!ok) markUnsaved(`status:${grantId}`, grantId, 'The status');
+    });
+    statusChanges.current.set(grantId, { chosen, saved, saves });
   };
 
   // Update grant fields
@@ -586,6 +593,8 @@ export default function ProjectWorkspace() {
     const showNote = (note: string) => { if (openGrantId.current === selectedGrant.id) setDeadlineFetchNote(note); };
     setFetchingDeadline(true);
     setDeadlineFetchNote(null);
+    const key = `deadline:${selectedGrant.id}`;
+    markSaved(key);
     try {
       const headers = await getEdgeFunctionHeaders();
       const resp = await fetch(FETCH_DEADLINE_URL, {
@@ -599,7 +608,10 @@ export default function ProjectWorkspace() {
         if (await handleUpdateGrant(selectedGrant.id, { deadline: data.deadline })) {
           setSelectedGrant(prev => prev?.id === selectedGrant.id ? { ...prev, deadline: data.deadline } : prev);
           showNote(`Set to ${day} (${data.confidence} confidence)`);
-        } else showNote(`Found ${day}, but it wasn't saved. Try again.`);
+        } else {
+          showNote(`Found ${day}, but it wasn't saved. Try again.`);
+          markUnsaved(key, selectedGrant.id, 'The deadline');
+        }
       } else {
         showNote(data.notes || 'No deadline found on that page');
       }
@@ -612,7 +624,7 @@ export default function ProjectWorkspace() {
 
   // Delete grant
   const handleDeleteGrant = async (grantId: string) => {
-    setError(null);
+    markSaved(`removal:${grantId}`);
     try {
       const headers = await getEdgeFunctionHeaders();
       const res = await fetch(`${TRACKED_GRANTS_URL}?grant_id=${grantId}`, { method: 'DELETE', headers });
@@ -626,7 +638,7 @@ export default function ProjectWorkspace() {
       if (selectedGrant?.id === grantId) { setSelectedGrant(null); closeDrawer(); }
     } catch (err) {
       console.error('Error deleting grant:', err);
-      setError("The grant wasn't removed. Please try again.");
+      markUnsaved(`removal:${grantId}`, grantId, 'removal');
     }
   };
 
@@ -908,7 +920,7 @@ export default function ProjectWorkspace() {
   ));
   useEffect(() => {
     const onHide = () => { if (document.visibilityState === 'hidden') saver.flush(); };
-    const onLeave = (e: BeforeUnloadEvent) => { if (saver.hasUnsaved()) { saver.flush(); e.preventDefault(); } };
+    const onLeave = (e: BeforeUnloadEvent) => { if (saver.hasUnsaved() || typedNotes.current.size > 0 || statusChanges.current.size > 0) { saver.flush(); e.preventDefault(); } };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('beforeunload', onLeave);
     return () => {
@@ -917,6 +929,7 @@ export default function ProjectWorkspace() {
       savedDraft.current = null;
       draftRequest.current++;
       saver.flush();
+      typedNotes.current.forEach((_, grantId) => saveNotes(grantId));
     };
   }, [saver]);
 
@@ -1249,6 +1262,20 @@ export default function ProjectWorkspace() {
 
   // On a phone the later tabs start off-screen; bring the open one into view.
   const tabsRef = useRef<HTMLElement>(null);
+  const shownTab = useRef(activeTab);
+  useEffect(() => {
+    if (shownTab.current === activeTab) return;
+    shownTab.current = activeTab;
+    setError(null);
+    setAddGrantOpen(false);
+    setAddGrantError(null);
+    setCsvImportOpen(false);
+    setShowDeleteDialog(false);
+    setShowShareDialog(false);
+    if (drawerOpen) closeDrawer();
+    loadTrackerData();
+    if (matchesFailed.current && !computing) loadMatches();
+  }, [activeTab]);
   useEffect(() => {
     const nav = tabsRef.current;
     const tab = nav?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -1288,7 +1315,7 @@ export default function ProjectWorkspace() {
           {error && <div role="alert" aria-live="polite" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{friendlyError(error)}</div>}
           {unsaved.filter(u => u.what && !(drawerVisible && selectedGrant?.id === u.grantId)).map(({ key, grantId, what }) => {
             const grant = trackedGrants.find(g => g.id === grantId);
-            return grant && <div key={key} role="alert" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{what} on {grant.funder_name} didn't save. Open the grant to try again.</div>;
+            return grant && <div key={key} role="alert" className="mb-6 p-4 bg-red-900/20 border border-red-800 rounded-lg text-red-200">{what === 'removal' ? `${grant.funder_name} wasn't removed. Please try again.` : `${what} on ${grant.funder_name} didn't save. Open the grant to try again.`}</div>;
           })}
           {trackerFailed && !trackerLoading && <NotLoaded what="grants" onRetry={loadTrackerData} />}
 
@@ -2163,8 +2190,10 @@ export default function ProjectWorkspace() {
                           </button>
                         )}
                       </div>
-                      {deadlineFetchNote && (
+                      {deadlineFetchNote ? (
                         <p role="status" className="text-xs text-gray-400 mt-0.5">{deadlineFetchNote}</p>
+                      ) : isUnsaved(`deadline:${selectedGrant.id}`) && (
+                        <p role="alert" className="text-xs text-red-400 mt-0.5">The deadline found wasn't saved. Try again.</p>
                       )}
                     </div>
                     <div>

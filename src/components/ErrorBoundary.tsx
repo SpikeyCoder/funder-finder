@@ -5,6 +5,8 @@ import { reportCrash } from '../lib/monitoring';
 
 interface Props {
   children: ReactNode;
+  // Where the page is: after a crash, going somewhere else tries again
+  path?: string;
 }
 
 interface State {
@@ -41,6 +43,10 @@ export default class ErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(error: Error): Partial<State> {
     // componentDidCatch sets `reloading` again if this error starts a reload.
     return { hasError: true, error, reloading: false };
+  }
+
+  componentDidUpdate(prev: Props, prevState: State) {
+    if (prevState.hasError && prev.path !== this.props.path) this.setState({ hasError: false, error: null, reloading: false });
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
