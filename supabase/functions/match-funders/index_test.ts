@@ -88,6 +88,24 @@ Deno.test('a peer with thousands of grants keeps every funder', async () => {
   assertEquals(requests.filter((url) => url.includes('/foundation_grants?')), []);
 });
 
+Deno.test('the funders of a large result are read some at a time', async () => {
+  const ids = Array.from({ length: 6000 }, (_, i) => `funder-${i}`);
+  const wanted = (url: string) => [...url.matchAll(/"(funder-\d+)"/g)].map((match) => match[1]);
+  let open = 0, most = 0;
+  const { results } = await post({ peerNonprofits: ['Robot Tutors'] }, async (url, body) => {
+    if (body.includes('_words')) {
+      return ids.map((id) => ({ id: `grant-${id}`, foundation_id: id, grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors' }));
+    }
+    if (!/\/(funders|foundation_filings)\?/.test(url) || !wanted(url).length) return null;
+    most = Math.max(most, ++open);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    open--;
+    return wanted(url).map((id) => url.includes('/funders?') ? { id, name: id, type: 'foundation' } : { foundation_id: id });
+  });
+  assertEquals(results.length, ids.length);
+  assert(most <= 32, `${most} at once`);
+});
+
 Deno.test('names match with and without an apostrophe', async () => {
   const names: Record<string, string> = { a: "Robot Children's Lab", b: 'ROBOT CHILDREN S LAB', c: 'Robot Childrens Lab', d: 'Robot Kids Lab' };
   const { requests, results } = await post({ peerNonprofits: ["Robot Children's Lab"] }, (url, body) => {

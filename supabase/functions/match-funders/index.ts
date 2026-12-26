@@ -426,6 +426,7 @@ function hashKey(
 // the entire edge function until its ~150s wall clock runs out — which the
 // browser surfaces as "Failed to fetch".
 const SB_FETCH_DEFAULT_TIMEOUT_MS = 12_000;
+const SB_FETCH_BATCHES_AT_ONCE = 16;
 
 interface SbFetchOptions extends RequestInit {
   timeoutMs?: number;
@@ -1032,13 +1033,27 @@ async function sbFetchBatched<T>(
   // If small enough for a single request, just do it
   if (ids.length <= batchSize) return fetchBatch(ids);
 
-  // Split into batches and fetch in parallel
+  // Split into batches and fetch some at a time: all at once, the 200 requests
+  // for 6,000 funders wait for each other until they time out
   const batches: string[][] = [];
   for (let i = 0; i < ids.length; i += batchSize) {
     batches.push(ids.slice(i, i + batchSize));
   }
 
-  const results = await Promise.all(batches.map(fetchBatch));
+  const results: T[][] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < batches.length) {
+      const i = next++;
+      try {
+        results[i] = await fetchBatch(batches[i]);
+      } catch (e) {
+        next = batches.length; // the others needn't go on
+        throw e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: SB_FETCH_BATCHES_AT_ONCE }, worker));
 
   return results.flat();
 }
