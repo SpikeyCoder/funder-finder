@@ -56,6 +56,9 @@ const PEER_DB_MAX_GRANTS = 40000;
 const PEER_DB_EIN_BATCH_SIZE = 20;
 const PEER_DB_EIN_QUERY_LIMIT = 12000;
 const PEER_DB_NAME_QUERY_LIMIT = 15000;
+// "Habitat for Humanity" (5,300) takes up to 6 s to look for in every state, "Children's Hospital" (8,400) 10 s.
+const PEER_DB_SHARED_NAME_GRANT_LIMIT = 8000;
+const PEER_DB_SHARED_NAME_ORG_LIMIT = 200;
 const PEER_DB_TIMEOUT_FALLBACK_FOUNDER_LIMIT = 220;
 const PEER_DB_TIMEOUT_FALLBACK_BATCH_SIZE = 60;
 const PEER_DB_TIMEOUT_FALLBACK_QUERY_LIMIT = 1000;
@@ -228,9 +231,12 @@ interface PeerProfile {
   canonicalName: string;
   normalizedName: string;
   tokenSignature: string[];
-  ein: string | null;
+  /** Several for a name that many local organizations share. */
+  eins: string[];
   city: string | null;
   state: string | null;
+  /** Whether grants to its name are looked for in every state. */
+  everywhere: boolean;
 }
 
 interface PeerFullTextCandidate {
@@ -1191,7 +1197,7 @@ async function findFundedOrganizations(name: string): Promise<Array<Record<strin
   try {
     const res = await sbFetch(
       `org_search?select=ein,name,state,grant_count&kind=eq.recipient&grant_count=gt.0&match_name=match.${encodeURIComponent(`\\m${words.join('.*')}`)}` +
-      '&order=grant_count.desc&limit=200',
+      `&order=grant_count.desc&limit=${PEER_DB_SHARED_NAME_ORG_LIMIT}`,
       { timeoutMs: 3000 },
     );
     const organizations: Array<Record<string, unknown>> = await res.json();
@@ -1203,14 +1209,17 @@ async function findFundedOrganizations(name: string): Promise<Array<Record<strin
   }
 }
 
+/** The whole name for comparing, without "the" before it or "Inc" after it. */
+function fullName(name: string): string {
+  return normalizeNameForMatch(joinPossessives(plainName(name)))
+    .replace(/^the | (inc|incorporated|llc|ltd|nfp|co|corp|corporation)$/g, '');
+}
+
 function pickBestPeerOrg(
   organizations: Array<Record<string, unknown>>,
   query: string,
   userLocation: UserLocation,
 ): Record<string, unknown> | null {
-  const fullName = (name: string) =>
-    normalizeNameForMatch(joinPossessives(plainName(name)))
-      .replace(/^the | (inc|incorporated|llc|ltd|nfp|co|corp|corporation)$/g, '');
   const kindsOf = (name: string) =>
     name.split(' ').filter((word) => word.length > 3 && PEER_NAME_SUFFIX_WORDS.has(word)).map((word) => word.replace(/s$/, ''));
   const typedName = fullName(query);
@@ -1254,6 +1263,33 @@ function pickBestPeerOrg(
   return best;
 }
 
+/**
+ * The organizations a name stands for when many local ones share it, as "YMCA" or
+ * "Habitat for Humanity": those whose names start with it, in the project's state
+ * if any are there. None if one organization is mostly meant.
+ */
+function organizationsSharingName(
+  funded: Array<Record<string, unknown>>,
+  query: string,
+  userLocation: UserLocation,
+): Array<Record<string, unknown>> {
+  const key = (name: unknown) =>
+    normalizeNameForMatch(joinPossessives(plainName(String(name)))).split(' ')
+      .filter((word) => word !== 'the' && word !== 'and')
+      .map((word) => word.replace(/([^s])s$/, '$1')).join(' ');
+  const grants = (org: Record<string, unknown>) => Number(org.grant_count) || 0;
+  const typed = key(query);
+  const sharing = funded.filter((org) => `${key(org.name)} `.startsWith(`${typed} `));
+  const total = sharing.reduce((sum, org) => sum + grants(org), 0);
+  const most = Math.max(0, ...sharing.filter((org) => fullName(String(org.name)) === fullName(query)).map(grants));
+  // Of the grants to a national charity's name, itself has far more: CARE a fifth, the American Red Cross most.
+  if (sharing.length < 20 || new Set(sharing.map((org) => org.state)).size < 10 || most >= total / 10) return [];
+
+  const nearby = sharing.filter((org) =>
+    userLocation.state && normalizeState(typeof org.state === 'string' ? org.state : null) === userLocation.state);
+  return nearby.length ? nearby : sharing;
+}
+
 async function resolvePeerProfiles(
   peerInputs: string[],
   userLocation: UserLocation,
@@ -1263,20 +1299,33 @@ async function resolvePeerProfiles(
     const cleaned = normalizePeerInput(rawInput);
     if (!cleaned) return null;
 
-    const cleanedTokens = peerNameTokens(cleaned);
-    if (!cleanedTokens.length) return null;
+    // "J.D.R.F." has no words to look for, "JDRF" does.
+    let canonicalName = peerNameTokens(cleaned).length ? cleaned : joinInitials(cleaned);
+    if (!peerNameTokens(canonicalName).length) return null;
 
-    let canonicalName = cleaned;
-    let ein: string | null = null;
+    let eins: string[] = [];
     let city: string | null = null;
     let state: string | null = null;
+    let everywhere = false;
 
     const [listed, funded] = await Promise.all([findListedOrganizations(cleaned), findFundedOrganizations(cleaned)]);
     const best = pickBestPeerOrg([...listed, ...funded], cleaned, userLocation);
-    if (best) {
+    const sharing = organizationsSharingName(funded, cleaned, userLocation);
+    if (sharing.length) {
+      // Without the apostrophe, or "St. Mary's" would find "St Johns of Maryland".
+      canonicalName = joinPossessives(joinInitials(cleaned));
+      eins = [...(best ? [best] : []), ...sharing].map((org) => normalizedEin(String(org.ein || '')) || '');
+      const stateOf = (org: Record<string, unknown> | null) => normalizeState(typeof org?.state === 'string' ? org.state : null);
+      const nearby = !!userLocation.state && sharing.some((org) => stateOf(org) === userLocation.state);
+      state = nearby ? userLocation.state : stateOf(best);
+      // One word would find too much in every state ("Girls Inc" is only "girls" here), and
+      // "United Way" has more grants than can be read in time: near the best one, if any, then.
+      const grantCount = funded.reduce((sum, org) => sum + (Number(org.grant_count) || 0), 0);
+      everywhere = !nearby && peerNameTokens(canonicalName).length > 1 && grantCount <= PEER_DB_SHARED_NAME_GRANT_LIMIT;
+    } else if (best) {
       // Looking for "Y M C A of Dayton" would leave out its initials, and find all of Dayton.
       if (joinInitials(String(best.name)) === best.name) canonicalName = best.name.trim() || canonicalName;
-      ein = normalizedEin(String(best.ein || ''));
+      eins = [normalizedEin(String(best.ein || '')) || ''];
       city = typeof best.city === 'string' ? best.city : null;
       state = normalizeState(typeof best.state === 'string' ? best.state : null);
     }
@@ -1286,20 +1335,24 @@ async function resolvePeerProfiles(
       canonicalName,
       normalizedName: normalizeNameForMatch(canonicalName),
       tokenSignature: peerNameTokens(canonicalName),
-      ein,
+      eins: uniqueStrings(eins),
       city,
       state,
+      everywhere,
     };
   };
 
   const resolved = await Promise.all(peerInputs.map(resolveOne));
   const profiles = resolved.filter((p): p is PeerProfile => p !== null);
+  // Several shared names have the organizations of one between them, those with the most grants.
+  const shared = profiles.filter((profile) => profile.eins.length > 1);
+  for (const profile of shared) profile.eins.splice(Math.ceil(PEER_DB_SHARED_NAME_ORG_LIMIT / shared.length));
 
   const dedupedByEin = new Map<string, PeerProfile>();
   const dedupedByName = new Map<string, PeerProfile>();
   for (const profile of profiles) {
-    if (profile.ein) {
-      if (!dedupedByEin.has(profile.ein)) dedupedByEin.set(profile.ein, profile);
+    if (profile.eins.length === 1) {
+      if (!dedupedByEin.has(profile.eins[0])) dedupedByEin.set(profile.eins[0], profile);
       continue;
     }
     if (!dedupedByName.has(profile.normalizedName)) dedupedByName.set(profile.normalizedName, profile);
@@ -1325,7 +1378,7 @@ function grantMatchesPeerLocation(userLocation: UserLocation, grant: GrantRow): 
 
 function grantMatchesPeerProfile(grant: GrantRow, profile: PeerProfile): boolean {
   const grantEin = normalizedEin(grant.grantee_ein);
-  if (profile.ein && grantEin && profile.ein === grantEin) return true;
+  if (grantEin && profile.eins.includes(grantEin)) return true;
 
   const grantNameNorm = normalizeNameForMatch(joinPossessives(grant.grantee_name || ''));
   if (!grantNameNorm) return false;
@@ -1344,7 +1397,7 @@ function matchedPeerNamesForGrant(
 
   // Exact EIN matches should survive even when filing rows omit city/state fields.
   const grantEin = normalizedEin(grant.grantee_ein);
-  const hasExactEinMatch = !!grantEin && matchedProfiles.some((profile) => profile.ein === grantEin);
+  const hasExactEinMatch = !!grantEin && matchedProfiles.some((profile) => profile.eins.includes(grantEin));
   if (!hasExactEinMatch && !grantMatchesPeerLocation(userLocation, grant)) return [];
 
   return matchedProfiles.map((profile) => profile.canonicalName);
@@ -1424,11 +1477,14 @@ async function fetchPeerGrantsFromDatabase(
   };
 
   // The EIN and the name queries run together: neither needs the other's rows.
-  const eins = uniqueStrings(peerProfiles.map((profile) => profile.ein || ''));
-  const einBatches = chunkArray(eins, PEER_DB_EIN_BATCH_SIZE).filter((b) => b.length > 0);
-  const einQueries = Promise.all(
-    einBatches.map((batch) => peerGrants({ _eins: batch, _max: PEER_DB_EIN_QUERY_LIMIT })),
-  );
+  // Those of a shared name apart, so that its grants take no room from another peer's.
+  const isShared = (profile: PeerProfile) => profile.eins.length > 1;
+  const einBatches = (profiles: PeerProfile[]) =>
+    chunkArray(uniqueStrings(profiles.flatMap((profile) => profile.eins)), PEER_DB_EIN_BATCH_SIZE).filter((b) => b.length > 0);
+  const einSearches = (batches: string[][]) =>
+    Promise.all(batches.map((batch) => peerGrants({ _eins: batch, _max: PEER_DB_EIN_QUERY_LIMIT })));
+  const einQueries = einSearches(einBatches(peerProfiles.filter((profile) => !isShared(profile))));
+  const sharedEinQueries = einSearches(einBatches(peerProfiles.filter(isShared)));
   const nameResults = await Promise.all(
     peerProfiles.map(async (profile) => {
       const words = peerNameTokens(profile.canonicalName);
@@ -1436,24 +1492,19 @@ async function fetchPeerGrantsFromDatabase(
       if (!nameQuery) return { profile, rows: [], timedOut: false };
       const { rows, timedOut } = await peerGrants({
         _words: nameQuery,
-        _state: profile.state || userLocation.state || null,
+        _state: profile.everywhere ? null : profile.state || userLocation.state || null,
         _max: Math.min(PEER_DB_NAME_QUERY_LIMIT, Math.floor(PEER_DB_MAX_GRANTS / peerProfiles.length)),
       });
       return { profile, rows: rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)), timedOut };
     }),
   );
 
-  for (const { rows } of await einQueries) {
-    if (grantsByKey.size >= PEER_DB_MAX_GRANTS) break;
-    appendRows(rows);
-  }
+  // If there are too many, those of the largest searches are left out, never those by a peer's own EIN.
+  for (const { rows } of await einQueries) appendRows(rows);
+  const others = [...await sharedEinQueries, ...nameResults].map(({ rows }) => rows);
+  for (const rows of others.sort((a, b) => a.length - b.length)) appendRows(rows);
 
-  const timedOutNameProfiles: PeerProfile[] = [];
-  for (const { profile, rows, timedOut } of nameResults) {
-    if (grantsByKey.size >= PEER_DB_MAX_GRANTS) break;
-    appendRows(rows);
-    if (timedOut) timedOutNameProfiles.push(profile);
-  }
+  const timedOutNameProfiles = nameResults.filter(({ timedOut }) => timedOut).map(({ profile }) => profile);
 
   if (timedOutNameProfiles.length && grantsByKey.size < PEER_DB_MAX_GRANTS) {
     if (Date.now() >= deadlineAt) {
@@ -1949,9 +2000,10 @@ async function fetchPeerMatchesViaFullTextSearch(
 ): Promise<PeerFullTextMatchSet[]> {
   const queryTerms = uniqueStrings(peerProfiles.flatMap((profile) => {
     const terms: string[] = [];
-    if (profile.ein) {
-      terms.push(profile.ein);
-      terms.push(`${profile.ein.slice(0, 2)}-${profile.ein.slice(2)}`);
+    const [ein] = profile.eins;
+    if (ein) {
+      terms.push(ein);
+      terms.push(`${ein.slice(0, 2)}-${ein.slice(2)}`);
     }
     terms.push(profile.canonicalName);
     terms.push(normalizePeerInput(profile.input));
@@ -2709,7 +2761,7 @@ Deno.serve(async (req) => {
         canonicalName: p.canonicalName,
         normalizedName: p.normalizedName,
         tokenSignature: p.tokenSignature,
-        ein: p.ein,
+        eins: p.eins,
         city: p.city,
         state: p.state,
       }));
