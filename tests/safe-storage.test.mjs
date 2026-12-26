@@ -29,3 +29,20 @@ test('falls back to memory when setItem hits quota', () => {
   safeSession.setItem('q', 'v');
   assert.equal(safeSession.getItem('q'), 'v');
 });
+
+test('a value too large to store is read before the older one that was stored', () => {
+  const data = new Map();
+  globalThis.window = { sessionStorage: {
+    getItem: k => (data.has(k) ? data.get(k) : null),
+    setItem(k, v) {
+      if (v.length > 10) throw new DOMException('full', 'QuotaExceededError');
+      data.set(k, v);
+    },
+    removeItem: k => data.delete(k),
+  } };
+  safeSession.setItem('results', 'older');
+  safeSession.setItem('results', 'newer and longer');
+  assert.equal(safeSession.getItem('results'), 'newer and longer');
+  safeSession.setItem('results', 'newest');
+  assert.equal(safeSession.getItem('results'), 'newest');
+});

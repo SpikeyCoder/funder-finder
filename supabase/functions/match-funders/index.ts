@@ -51,10 +51,11 @@ const PEER_FULL_TEXT_MAX_QUERY_TERMS = 8;
 const PEER_FULL_TEXT_MAX_CANDIDATES = 80;
 const PEER_FULL_TEXT_MAX_FETCHES = 20;
 const PEER_FULL_TEXT_MAX_PAGES_PER_QUERY = 2;
-const PEER_DB_MAX_GRANTS = 50000;
+// Shared by the name searches: more could need more memory than a function has.
+const PEER_DB_MAX_GRANTS = 40000;
 const PEER_DB_EIN_BATCH_SIZE = 20;
 const PEER_DB_EIN_QUERY_LIMIT = 12000;
-const PEER_DB_NAME_QUERY_LIMIT = 3000;
+const PEER_DB_NAME_QUERY_LIMIT = 15000;
 const PEER_DB_TIMEOUT_FALLBACK_FOUNDER_LIMIT = 220;
 const PEER_DB_TIMEOUT_FALLBACK_BATCH_SIZE = 60;
 const PEER_DB_TIMEOUT_FALLBACK_QUERY_LIMIT = 1000;
@@ -1330,21 +1331,25 @@ async function fetchPeerGrantsFromDatabase(
     }
   };
 
-  const runQuery = async (path: string): Promise<GrantRow[]> => {
+  /** Every grant of one search, newest first. A table query would stop at 1,000. */
+  const peerGrants = async (
+    search: { _eins: string[]; _max: number } | { _words: string; _state: string | null; _max: number },
+  ): Promise<{ rows: GrantRow[]; timedOut: boolean }> => {
     stats.queries_attempted += 1;
     try {
-      const res = await sbFetch(path);
+      const res = await sbFetch('rpc/peer_grants', {
+        method: 'POST',
+        body: JSON.stringify({ _since: MIN_GRANT_YEAR, ...search }),
+      });
       const rows = await res.json() as GrantRow[];
       stats.queries_succeeded += 1;
       stats.rows_loaded += rows.length;
-      return rows;
+      return { rows, timedOut: false };
     } catch (error) {
-      if (isSupabaseStatementTimeout(error)) {
-        stats.queries_timed_out += 1;
-      } else {
-        stats.queries_failed += 1;
-      }
-      return [];
+      const timedOut = isSupabaseStatementTimeout(error);
+      if (timedOut) stats.queries_timed_out += 1;
+      else stats.queries_failed += 1;
+      return { rows: [], timedOut };
     }
   };
 
@@ -1352,48 +1357,23 @@ async function fetchPeerGrantsFromDatabase(
   const eins = uniqueStrings(peerProfiles.map((profile) => profile.ein || ''));
   const einBatches = chunkArray(eins, PEER_DB_EIN_BATCH_SIZE).filter((b) => b.length > 0);
   const einQueries = Promise.all(
-    einBatches.map((batch) => {
-      const inFilter = buildInFilter(batch);
-      return runQuery(`${basePath}&grantee_ein=in.${inFilter}&limit=${PEER_DB_EIN_QUERY_LIMIT}`);
-    }),
+    einBatches.map((batch) => peerGrants({ _eins: batch, _max: PEER_DB_EIN_QUERY_LIMIT })),
   );
-  const nameQueries = peerProfiles
-    .map((profile) => {
+  const nameResults = await Promise.all(
+    peerProfiles.map(async (profile) => {
       const words = peerNameTokens(profile.canonicalName);
       const nameQuery = granteeNameQuery(words);
-      if (!nameQuery) return null;
-      const scopedState = profile.state || userLocation.state || null;
-      let queryPath = `${basePath}&grantee_words=fts(simple).${encodeURIComponent(nameQuery)}`;
-      if (scopedState) queryPath += `&grantee_state=eq.${encodeURIComponent(scopedState)}`;
-      queryPath += `&limit=${PEER_DB_NAME_QUERY_LIMIT}`;
-      return { profile, words, queryPath };
-    })
-    .filter((q): q is { profile: PeerProfile; words: string[]; queryPath: string } => q !== null);
-
-  const nameResults = await Promise.all(
-    nameQueries.map(async ({ profile, words, queryPath }) => {
-      let rows: GrantRow[] = [];
-      let timedOut = false;
-      stats.queries_attempted += 1;
-      try {
-        const res = await sbFetch(queryPath);
-        rows = await res.json() as GrantRow[];
-        stats.queries_succeeded += 1;
-        stats.rows_loaded += rows.length;
-        rows = rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words));
-      } catch (error) {
-        if (isSupabaseStatementTimeout(error)) {
-          stats.queries_timed_out += 1;
-          timedOut = true;
-        } else {
-          stats.queries_failed += 1;
-        }
-      }
-      return { profile, rows, timedOut };
+      if (!nameQuery) return { profile, rows: [], timedOut: false };
+      const { rows, timedOut } = await peerGrants({
+        _words: nameQuery,
+        _state: profile.state || userLocation.state || null,
+        _max: Math.min(PEER_DB_NAME_QUERY_LIMIT, Math.floor(PEER_DB_MAX_GRANTS / peerProfiles.length)),
+      });
+      return { profile, rows: rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)), timedOut };
     }),
   );
 
-  for (const rows of await einQueries) {
+  for (const { rows } of await einQueries) {
     if (grantsByKey.size >= PEER_DB_MAX_GRANTS) break;
     appendRows(rows);
   }
