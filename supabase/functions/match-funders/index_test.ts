@@ -12,6 +12,20 @@ await import('./index.ts');
 // deno-lint-ignore no-explicit-any
 (Deno as any).serve = realServe;
 
+/** These grants as peer_grants_short gives them. */
+// deno-lint-ignore no-explicit-any
+function short(rows: any[], details: boolean) {
+  const grantees = [...new Map(rows.map((g) => [`${g.grantee_name}|${g.grantee_ein}`, [g.grantee_name, g.grantee_ein ?? null]])).entries()];
+  const places = new Map(grantees.map(([key], i) => [key, i]));
+  return {
+    grantees: grantees.map(([, grantee]) => grantee),
+    grants: rows.map((g) => [
+      g.id, g.foundation_id, g.grant_year, g.grant_amount, places.get(`${g.grantee_name}|${g.grantee_ein}`),
+      g.mission_signal_text || g.ntee_code ? 1 : 0, ...(details ? [g.purpose_text ?? null, g.ntee_code ?? null] : []),
+    ]),
+  };
+}
+
 /** Posts to the function. `answer` gives the rows for each request (null: none), `organizations` what ProPublica finds. A funder has a parsed filing unless its row says otherwise. */
 async function post(
   body: unknown,
@@ -27,6 +41,7 @@ async function post(
     if (url.includes('/rpc/check_rate_limit')) return Response.json(true);
     if (url.includes('/search.json')) return Response.json({ organizations });
     const rows = await answer(url, sent) ?? [];
+    if (url.includes('/rpc/peer_grants_short')) return Response.json(short(rows, JSON.parse(sent)._details));
     return Response.json(url.includes('foundation_filings(') ? rows.map((row) => ({ foundation_filings: [{}], ...row as object })) : rows);
   }) as typeof fetch;
   try {
@@ -68,6 +83,28 @@ Deno.test('the funders of a peer are found by its EIN and by its name', async ()
     return null;
   }, [{ ein: 123456789, name: 'Robot Tutors', city: 'Dayton', state: 'OH' }]);
   assertEquals(results.map((row: { id: string }) => row.id).sort(), ['by-ein', 'by-name', 'joined']);
+});
+
+Deno.test('the purpose of the grants is read only to leave some out', async () => {
+  const grants = [
+    { id: 'a', foundation_id: 'a', grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors', purpose_text: 'Museum exhibits', ntee_code: 'B90' },
+    { id: 'b', foundation_id: 'b', grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors', purpose_text: 'After school', ntee_code: null },
+  ];
+  const search = async (body: Record<string, unknown>) => {
+    const { requests, results } = await post({ peerNonprofits: ['Robot Tutors'], ...body }, (url, sent) => {
+      if (sent.includes('_words')) return grants;
+      return url.includes('/funders?') ? grants.map(({ id }) => ({ id, name: id, type: 'foundation' })) : null;
+    });
+    return {
+      details: requests.filter((url) => url.includes('_words')).map((url) => url.includes('"_details":true')),
+      reasons: Object.fromEntries(results.map((row: { id: string; similar_past_grantees: { match_reasons: string[] }[] }) =>
+        [row.id, row.similar_past_grantees[0].match_reasons[1]])),
+    };
+  };
+  assertEquals(await search({}), {
+    details: [false], reasons: { a: 'Mission/category evidence available', b: 'Matched from 990 grantee history' },
+  });
+  assertEquals(await search({ keywords: ['-museum', '-exhibits'] }), { details: [true], reasons: { b: 'Matched from 990 grantee history' } });
 });
 
 Deno.test('a peer with thousands of grants keeps every funder', async () => {

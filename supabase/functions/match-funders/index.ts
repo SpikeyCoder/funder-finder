@@ -202,6 +202,27 @@ interface GrantRow {
   mission_signal_text: string | null;
   grantee_budget_band: number | null;
   mission_embedding?: unknown;
+  /** Of a grant found by a peer search, which leaves out the texts: whether its mission or category is known. */
+  described?: boolean;
+  /** Of a grant found by a peer search. */
+  grantee?: Grantee;
+}
+
+/** The grantee of many grants, with what is worked out from it once: a request has little computing time. */
+interface Grantee {
+  name: string;
+  ein: string | null;
+  peers?: string[];
+  key?: string;
+}
+
+/** What peer_grants_short gives. A grant has its grantee's place in `grantees`, and its purpose and category only if asked for. */
+interface ShortGrants {
+  grantees: [name: string, ein: string | null][];
+  grants: [
+    id: string, foundationId: string, year: number, amount: number | null, grantee: number, described: 0 | 1,
+    purpose?: string | null, ntee?: string | null,
+  ][];
 }
 
 interface HistoryFeatureRow {
@@ -1448,6 +1469,7 @@ async function fetchPeerGrantsFromDatabase(
   peerProfiles: PeerProfile[],
   userLocation: UserLocation,
   deadlineAt: number = Number.POSITIVE_INFINITY,
+  withDetails = false,
 ): Promise<{ grants: GrantRow[]; stats: Record<string, number> }> {
   const stats = {
     queries_attempted: 0,
@@ -1461,6 +1483,7 @@ async function fetchPeerGrantsFromDatabase(
     fallback_skipped_over_budget: 0,
   };
   const grantsByKey = new Map<string, GrantRow>();
+  const granteesByKey = new Map<string, Grantee>();
   const selectColumns =
     'id,foundation_id,grant_year,grant_amount,grantee_name,grantee_ein,grantee_city,grantee_state,' +
     'grantee_country,purpose_text,ntee_code,mission_signal_text,grantee_budget_band';
@@ -1474,30 +1497,44 @@ async function fetchPeerGrantsFromDatabase(
     for (const row of rows) {
       if (grantsByKey.size >= full && funderIds.has(row.foundation_id)) continue;
       funderIds.add(row.foundation_id);
-      const key = row.id || [
-        row.foundation_id,
-        row.grant_year,
-        normalizedEin(row.grantee_ein) || '',
-        normalizeNameForMatch(row.grantee_name),
-        row.grant_amount ?? '',
-      ].join('|');
+      const key = `${row.foundation_id}|${row.id}`;
       if (!grantsByKey.has(key)) grantsByKey.set(key, row);
     }
   };
 
-  /** Every grant of one search, newest first. A table query would stop at 1,000. */
+  /** Every grant of one search, newest first; of a search by words, those with the words in this order. A table query would stop at 1,000. */
   const peerGrants = async (
     search: { _eins: string[]; _max: number } | { _words: string; _state: string | null; _max: number },
+    inOrder?: string[],
   ): Promise<{ rows: GrantRow[]; timedOut: boolean }> => {
     stats.queries_attempted += 1;
     try {
-      const res = await sbFetch('rpc/peer_grants', {
+      const res = await sbFetch('rpc/peer_grants_short', {
         method: 'POST',
-        body: JSON.stringify({ _since: MIN_GRANT_YEAR, ...search }),
+        body: JSON.stringify({ _since: MIN_GRANT_YEAR, _details: withDetails, ...search }),
       });
-      const rows = await res.json() as GrantRow[];
+      const { grantees, grants } = await res.json() as ShortGrants;
       stats.queries_succeeded += 1;
-      stats.rows_loaded += rows.length;
+      stats.rows_loaded += grants.length;
+      const wanted = grantees.map(([name, ein]) => {
+        if (inOrder && !hasWordsInOrder(name, inOrder)) return null;
+        const key = `${ein}|${name}`;
+        let grantee = granteesByKey.get(key);
+        if (!grantee) granteesByKey.set(key, grantee = { name, ein });
+        return grantee;
+      });
+      const rows: GrantRow[] = [];
+      for (const [id, foundation_id, grant_year, grant_amount, place, described, purpose, ntee] of grants) {
+        const grantee = wanted[place];
+        if (!grantee) continue;
+        rows.push({
+          id, foundation_id, grant_year, grant_amount, grantee,
+          grantee_name: grantee.name, grantee_ein: grantee.ein,
+          grantee_city: null, grantee_state: null, grantee_country: null,
+          purpose_text: purpose ?? null, ntee_code: ntee ?? null, mission_signal_text: null, grantee_budget_band: null,
+          described: described === 1,
+        });
+      }
       return { rows, timedOut: false };
     } catch (error) {
       const timedOut = isSupabaseStatementTimeout(error);
@@ -1523,8 +1560,8 @@ async function fetchPeerGrantsFromDatabase(
         _words: nameQuery,
         _state: profile.state || userLocation.state || null,
         _max: nameLimit,
-      });
-      return { profile, rows: rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)), timedOut };
+      }, words);
+      return { profile, rows, timedOut };
     }),
   );
 
@@ -1629,7 +1666,8 @@ async function fetchPeerGrantsFromDatabase(
         stats.queries_attempted += 1;
         try {
           const res = await sbFetch(queryPath);
-          const rows = await res.json() as GrantRow[];
+          // With the ids as the searches give them, to know the same grant.
+          const rows = (await res.json() as GrantRow[]).map((row) => ({ ...row, id: row.id.slice(0, 13) }));
           stats.queries_succeeded += 1;
           stats.rows_loaded += rows.length;
           return rows;
@@ -1682,7 +1720,7 @@ async function fetchPeerGrantsFromDatabase(
     const profile = everywhere.shift()!;
     const words = profile.tokenSignature;
     // All are read to find the newest, so fewer would not be found faster.
-    const { rows, timedOut } = await peerGrants({ _words: granteeNameQuery(words) || '', _state: null, _max: PEER_DB_MAX_GRANTS });
+    const { rows, timedOut } = await peerGrants({ _words: granteeNameQuery(words) || '', _state: null, _max: PEER_DB_MAX_GRANTS }, words);
     if (timedOut && !tried.has(profile)) {
       // Once more after the others: much of what it reads is in memory now.
       tried.add(profile);
@@ -1691,7 +1729,7 @@ async function fetchPeerGrantsFromDatabase(
     }
     // Each of those left can have as many.
     const room = Math.max(0, Math.floor((PEER_DB_MAX_GRANTS - grantsByKey.size) / (everywhere.length + 1)));
-    appendRows(rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)), room);
+    appendRows(rows, room);
   }
 
   return {
@@ -2829,6 +2867,7 @@ Deno.serve(async (req) => {
         peerProfiles,
         userLocation,
         requestDeadlineAt,
+        exclusionTokens.size > 0,
       );
       peerDebug.db_query_stats = peerDbStats;
       peerDebug.total_grants_fetched = matchedGrantsAll.length;
@@ -2870,8 +2909,6 @@ Deno.serve(async (req) => {
       let _excludedCount = 0;
       let _noMatchCount = 0;
 
-      // The same organizations are in many grants, and a request has little computing time.
-      const peersByGrantee = new Map<string, string[]>();
       for (const grant of matchedGrantsAll) {
         // Skip grants to nonprofits matching excluded concepts (name, purpose, NTEE)
         if (granteeMatchesExclusion(grant.grantee_name || '', grant.purpose_text, grant.ntee_code)) {
@@ -2879,12 +2916,8 @@ Deno.serve(async (req) => {
           continue;
         }
 
-        const grantee = `${grant.grantee_ein}|${grant.grantee_name}|${grant.grantee_city}|${grant.grantee_state}|${grant.grantee_country}`;
-        let matchedPeerNames = peersByGrantee.get(grantee);
-        if (!matchedPeerNames) {
-          matchedPeerNames = matchedPeerNamesForGrant(grant, peerProfiles, peerMatchLocation);
-          peersByGrantee.set(grantee, matchedPeerNames);
-        }
+        const matchedPeerNames = grant.grantee?.peers ?? uniqueStrings(matchedPeerNamesForGrant(grant, peerProfiles, peerMatchLocation));
+        if (grant.grantee) grant.grantee.peers = matchedPeerNames;
 
         if (!matchedPeerNames.length) {
           _noMatchCount++;
@@ -2901,7 +2934,7 @@ Deno.serve(async (req) => {
         }
 
         const rows = grantsByFoundation.get(grant.foundation_id) || [];
-        rows.push({ ...grant, matchedPeers: uniqueStrings(matchedPeerNames) });
+        rows.push(Object.assign(grant, { matchedPeers: matchedPeerNames }));
         grantsByFoundation.set(grant.foundation_id, rows);
 
         const peerSet = peerSetByFoundation.get(grant.foundation_id) || new Set<string>();
@@ -3163,10 +3196,9 @@ Deno.serve(async (req) => {
         if (!funderById.has(synthetic.id)) funderById.set(synthetic.id, synthetic);
       }
 
-      const nameKeys = new Map<string, string>();
-      const nameKey = (name: string) => {
-        let key = nameKeys.get(name);
-        if (key === undefined) nameKeys.set(name, key = normalizeNameForMatch(joinPossessives(name)));
+      const granteeKey = ({ grantee, grantee_name, grantee_ein }: GrantRow) => {
+        const key = grantee?.key ?? `${normalizedEin(grantee_ein) || ''}|${normalizeNameForMatch(joinPossessives(grantee_name))}`;
+        if (grantee) grantee.key = key;
         return key;
       };
       const results = foundationIds
@@ -3182,7 +3214,7 @@ Deno.serve(async (req) => {
 
           const granteeBestGrant = new Map<string, GrantRow & { matchedPeers: string[] }>();
           for (const grant of grants) {
-            const key = `${normalizedEin(grant.grantee_ein) || ''}|${nameKey(grant.grantee_name)}`;
+            const key = granteeKey(grant);
             const existing = granteeBestGrant.get(key);
             if (!existing) {
               granteeBestGrant.set(key, grant);
@@ -3217,7 +3249,7 @@ Deno.serve(async (req) => {
                 grant.matchedPeers.length > 1 ? 'Matches multiple peer nonprofits' : 'Direct peer nonprofit match',
                 grant.id.startsWith('live:')
                   ? 'Verified via live 990 query check'
-                  : (grant.mission_signal_text || grant.ntee_code
+                  : (grant.described || grant.mission_signal_text || grant.ntee_code
                     ? 'Mission/category evidence available'
                     : 'Matched from 990 grantee history'),
               ],
