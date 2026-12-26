@@ -15,6 +15,7 @@
  *   4) Fallback to baseline when grant-history data is missing/incomplete
  */
 
+import { isGranteeLabel } from '../_shared/grantee_label.ts';
 import { ipRateLimit } from '../_shared/rate_limit.ts';
 import { safeFetch } from '../_shared/safe_fetch.ts';
 import {
@@ -2444,7 +2445,7 @@ async function suggestPeersInternal(
   for (const { keyword, rows } of results) {
     for (const row of rows) {
       const rawName = (row.grantee_name || '').trim();
-      if (!rawName || rawName.length < 3) continue;
+      if (!rawName || rawName.length < 3 || isGranteeLabel(rawName)) continue;
       const key = normalizeSuggestGranteeName(rawName);
       if (!key || key.length < 3) continue;
       let entry = peerMap.get(key);
@@ -2803,7 +2804,7 @@ Deno.serve(async (req) => {
           for (const match of fullTextMatches) {
             const candidates = dbFundersByEin.get(match.foundationEin) || [];
             const preferred = candidates.find((row) => row.type === 'foundation');
-            let funder = preferred || candidates[0];
+            let funder: FunderRow | undefined = preferred || candidates[0];
 
             if (!funder) {
               const syntheticId = `pp:${match.foundationEin}`;
@@ -2823,6 +2824,7 @@ Deno.serve(async (req) => {
                   contact_url: null,
                   programs_url: null,
                   apply_url: null,
+                  discovered_apply_url: null,
                   news_url: null,
                   total_giving: null,
                   asset_amount: null,
