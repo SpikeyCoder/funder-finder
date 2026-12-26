@@ -64,6 +64,8 @@ const PEER_DB_SHARED_NAMES_ORG_LIMIT = 600;
 const PEER_DB_SHARED_NAME_SEARCHES_AT_ONCE = 4;
 // What another such search and looking up the funders after it can take.
 const PEER_DB_EVERY_STATE_TIME_MS = 30_000;
+// The URL is 6 KB then; it can have 8.
+const PEER_FUNDERS_PER_REQUEST = 300;
 const PEER_DB_TIMEOUT_FALLBACK_FOUNDER_LIMIT = 220;
 const PEER_DB_TIMEOUT_FALLBACK_BATCH_SIZE = 60;
 const PEER_DB_TIMEOUT_FALLBACK_QUERY_LIMIT = 1000;
@@ -2868,6 +2870,8 @@ Deno.serve(async (req) => {
       let _excludedCount = 0;
       let _noMatchCount = 0;
 
+      // The same organizations are in many grants, and a request has little computing time.
+      const peersByGrantee = new Map<string, string[]>();
       for (const grant of matchedGrantsAll) {
         // Skip grants to nonprofits matching excluded concepts (name, purpose, NTEE)
         if (granteeMatchesExclusion(grant.grantee_name || '', grant.purpose_text, grant.ntee_code)) {
@@ -2875,7 +2879,12 @@ Deno.serve(async (req) => {
           continue;
         }
 
-        const matchedPeerNames = matchedPeerNamesForGrant(grant, peerProfiles, peerMatchLocation);
+        const grantee = `${grant.grantee_ein}|${grant.grantee_name}|${grant.grantee_city}|${grant.grantee_state}|${grant.grantee_country}`;
+        let matchedPeerNames = peersByGrantee.get(grantee);
+        if (!matchedPeerNames) {
+          matchedPeerNames = matchedPeerNamesForGrant(grant, peerProfiles, peerMatchLocation);
+          peersByGrantee.set(grantee, matchedPeerNames);
+        }
 
         if (!matchedPeerNames.length) {
           _noMatchCount++;
@@ -3127,26 +3136,26 @@ Deno.serve(async (req) => {
         });
       }
 
-      const [funders, filings] = await Promise.all([
-        sbFetchBatched<FunderRow>(
-          `funders?select=id,name,type,foundation_ein,description,focus_areas,ntee_code,city,state,` +
-          `website,contact_url,programs_url,apply_url,discovered_apply_url,news_url,total_giving,asset_amount,` +
-          `grant_range_min,grant_range_max,contact_name,contact_title,contact_email,next_step` +
-          `&id=in.{{IN_FILTER}}` +
-          `&limit=50000`,
-          foundationIds,
-        ),
-        sbFetchBatched<FilingRow>(
-          `foundation_filings?select=foundation_id` +
-          `&foundation_id=in.{{IN_FILTER}}` +
-          `&parse_status=eq.parsed` +
-          `&limit=50000`,
-          foundationIds,
-        ),
-      ]);
-      const parsedFoundationIds = new Set(filings.map((row) => row.foundation_id));
+      // With each funder one of its parsed filings, if it has any. In few requests, as hundreds
+      // take much of the computing time there is.
+      const funders = await sbFetchBatched<FunderRow & { foundation_filings: unknown[] }>(
+        `funders?select=id,name,type,foundation_ein,description,focus_areas,ntee_code,city,state,` +
+        `website,contact_url,programs_url,apply_url,discovered_apply_url,news_url,total_giving,asset_amount,` +
+        `grant_range_min,grant_range_max,contact_name,contact_title,contact_email,next_step,` +
+        `foundation_filings(foundation_id)` +
+        `&id=in.{{IN_FILTER}}` +
+        `&foundation_filings.parse_status=eq.parsed` +
+        `&foundation_filings.limit=1` +
+        `&limit=50000`,
+        foundationIds,
+        PEER_FUNDERS_PER_REQUEST,
+      );
+      const parsedFoundationIds = new Set<string>();
       const funderById = new Map<string, FunderRow>();
-      for (const funder of funders) funderById.set(funder.id, funder);
+      for (const { foundation_filings: filings, ...funder } of funders) {
+        funderById.set(funder.id, funder);
+        if (filings.length) parsedFoundationIds.add(funder.id);
+      }
       for (const candidate of locationCandidates) {
         if (!funderById.has(candidate.id)) funderById.set(candidate.id, candidate);
       }
@@ -3154,6 +3163,12 @@ Deno.serve(async (req) => {
         if (!funderById.has(synthetic.id)) funderById.set(synthetic.id, synthetic);
       }
 
+      const nameKeys = new Map<string, string>();
+      const nameKey = (name: string) => {
+        let key = nameKeys.get(name);
+        if (key === undefined) nameKeys.set(name, key = normalizeNameForMatch(joinPossessives(name)));
+        return key;
+      };
       const results = foundationIds
         .map((foundationId) => funderById.get(foundationId))
         .filter((funder): funder is FunderRow => !!funder)
@@ -3167,7 +3182,7 @@ Deno.serve(async (req) => {
 
           const granteeBestGrant = new Map<string, GrantRow & { matchedPeers: string[] }>();
           for (const grant of grants) {
-            const key = `${normalizedEin(grant.grantee_ein) || ''}|${normalizeNameForMatch(joinPossessives(grant.grantee_name))}`;
+            const key = `${normalizedEin(grant.grantee_ein) || ''}|${nameKey(grant.grantee_name)}`;
             const existing = granteeBestGrant.get(key);
             if (!existing) {
               granteeBestGrant.set(key, grant);

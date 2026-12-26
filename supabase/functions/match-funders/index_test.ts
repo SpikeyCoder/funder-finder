@@ -12,7 +12,7 @@ await import('./index.ts');
 // deno-lint-ignore no-explicit-any
 (Deno as any).serve = realServe;
 
-/** Posts to the function. `answer` gives the rows for each request (null: none), `organizations` what ProPublica finds. */
+/** Posts to the function. `answer` gives the rows for each request (null: none), `organizations` what ProPublica finds. A funder has a parsed filing unless its row says otherwise. */
 async function post(
   body: unknown,
   answer: (url: string, body: string) => unknown[] | null | Promise<unknown[] | null>,
@@ -26,7 +26,8 @@ async function post(
     requests.push(`${url} ${sent}`);
     if (url.includes('/rpc/check_rate_limit')) return Response.json(true);
     if (url.includes('/search.json')) return Response.json({ organizations });
-    return Response.json(await answer(url, sent) ?? []);
+    const rows = await answer(url, sent) ?? [];
+    return Response.json(url.includes('foundation_filings(') ? rows.map((row) => ({ foundation_filings: [{}], ...row as object })) : rows);
   }) as typeof fetch;
   try {
     const res = await handler(new Request('http://fn.test', { method: 'POST', body: JSON.stringify(body) }));
@@ -64,7 +65,6 @@ Deno.test('the funders of a peer are found by its EIN and by its name', async ()
       return [grant('by-ein', 'RT Inc', '123456789')];
     }
     if (url.includes('/funders?')) return ids.map((id) => ({ id, name: id, type: 'foundation' }));
-    if (url.includes('/foundation_filings?')) return ids.map((foundation_id) => ({ foundation_id }));
     return null;
   }, [{ ein: 123456789, name: 'Robot Tutors', city: 'Dayton', state: 'OH' }]);
   assertEquals(results.map((row: { id: string }) => row.id).sort(), ['by-ein', 'by-name', 'joined']);
@@ -80,7 +80,6 @@ Deno.test('a peer with thousands of grants keeps every funder', async () => {
     }
     const ids = [...url.matchAll(/"(f\d+)"/g)].map((m) => m[1]);
     if (url.includes('/funders?')) return ids.map((id) => ({ id, name: id, type: 'foundation' }));
-    if (url.includes('/foundation_filings?')) return ids.map((foundation_id) => ({ foundation_id }));
     return null;
   });
   assertEquals(results.length, COUNT);
@@ -92,18 +91,34 @@ Deno.test('the funders of a large result are read some at a time', async () => {
   const ids = Array.from({ length: 6000 }, (_, i) => `funder-${i}`);
   const wanted = (url: string) => [...url.matchAll(/"(funder-\d+)"/g)].map((match) => match[1]);
   let open = 0, most = 0;
-  const { results } = await post({ peerNonprofits: ['Robot Tutors'] }, async (url, body) => {
+  const { requests, results } = await post({ peerNonprofits: ['Robot Tutors'] }, async (url, body) => {
     if (body.includes('_words')) {
       return ids.map((id) => ({ id: `grant-${id}`, foundation_id: id, grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors' }));
     }
-    if (!/\/(funders|foundation_filings)\?/.test(url) || !wanted(url).length) return null;
+    if (!url.includes('/funders?') || !wanted(url).length) return null;
     most = Math.max(most, ++open);
     await new Promise((resolve) => setTimeout(resolve, 1));
     open--;
-    return wanted(url).map((id) => url.includes('/funders?') ? { id, name: id, type: 'foundation' } : { foundation_id: id });
+    return wanted(url).map((id) => ({ id, name: id, type: 'foundation' }));
   });
   assertEquals(results.length, ids.length);
-  assert(most <= 32, `${most} at once`);
+  assert(most <= 16, `${most} at once`);
+  // Each request takes computing time, of which there is little.
+  const lookups = requests.filter((url) => url.includes('"funder-'));
+  assert(lookups.length <= 20, `${lookups.length} requests`);
+  assert(lookups.every((url) => encodeURI(url).length < 8000));
+});
+
+Deno.test('a funder without a parsed filing is left out', async () => {
+  const { requests, results } = await post({ peerNonprofits: ['Robot Tutors'] }, (url, body) => {
+    if (body.includes('_words')) {
+      return ['a', 'b'].map((id) => ({ id, foundation_id: id, grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors', grantee_ein: null }));
+    }
+    return url.includes('/funders?') ? [{ id: 'a', name: 'a', type: 'foundation' }, { id: 'b', name: 'b', type: 'foundation', foundation_filings: [] }] : null;
+  });
+  assert(requests.some((url) => url.includes('foundation_filings.parse_status=eq.parsed')));
+  assertEquals(results.map((row: { id: string }) => row.id), ['a']);
+  assertEquals('foundation_filings' in results[0], false);
 });
 
 Deno.test('names match with and without an apostrophe', async () => {
@@ -115,7 +130,6 @@ Deno.test('names match with and without an apostrophe', async () => {
       }));
     }
     if (url.includes('/funders?')) return Object.keys(names).map((id) => ({ id, name: id, type: 'foundation' }));
-    if (url.includes('/foundation_filings?')) return Object.keys(names).map((foundation_id) => ({ foundation_id }));
     return null;
   }, [
     { ein: 987654321, name: 'Robot Lab', city: 'Boise', state: 'ID' },
@@ -263,7 +277,7 @@ Deno.test('a shared name of one word and "Inc" is looked for with it', async () 
       if (url.includes('/org_search?')) return url.includes('inc(orporated)?') ? chapters : clubs;
       if (body.includes('_words')) return grants;
       if (url.includes('/funders?')) return grants.map(({ foundation_id: id }) => ({ id, name: id, type: 'foundation' }));
-      return url.includes('/foundation_filings?') ? grants.map(({ foundation_id }) => ({ foundation_id })) : null;
+      return null;
     });
     const searches = requests.filter((url) => url.includes('/rpc/peer_grants')).map((url) => JSON.parse(url.slice(url.indexOf('{'))));
     assertEquals(searches.flatMap((search) => search._eins ?? []).filter((ein) => ein.startsWith('3')), []);
@@ -449,7 +463,7 @@ Deno.test('shared names with very many grants have as many each, and every funde
     if (body.includes('"_state":null')) return grants(body.includes('tutors:*') ? 'Robot Tutors' : 'Robot Clubs');
     const ids = [...new Set([...url.matchAll(/"(Robot (?:Tutors|Clubs)-\d+)"/g)].map((match) => match[1]))];
     if (url.includes('/funders?')) return ids.map((id) => ({ id, name: id, type: 'foundation' }));
-    return url.includes('/foundation_filings?') ? ids.map((foundation_id) => ({ foundation_id })) : null;
+    return null;
   });
   assertEquals(everyStateSearches(requests).every((url) => url.includes('"_max":40000')), true);
   assertEquals(results.length, 40);
@@ -473,7 +487,7 @@ Deno.test('a funder of two names counts for both when there is no more room', as
     }
     const ids = ['both', 'clubs', 'other'].filter((id) => url.includes(`"${id}"`));
     if (url.includes('/funders?')) return ids.map((id) => ({ id, name: id, type: 'foundation' }));
-    return url.includes('/foundation_filings?') ? ids.map((foundation_id) => ({ foundation_id })) : null;
+    return null;
   });
   assertEquals(results.find((row: { id: string }) => row.id === 'both')?.peer_coverage_count, 2);
 });
@@ -487,7 +501,7 @@ Deno.test('a peer with few grants keeps them beside one with very many', async (
     if (body.includes('little:*')) return grants(3, 'Little Lab');
     const ids = [...url.matchAll(/"((?:Robot Tutors|Little Lab)-\d+)"/g)].map((match) => match[1]);
     if (url.includes('/funders?')) return ids.map((id) => ({ id, name: id, type: 'foundation' }));
-    return url.includes('/foundation_filings?') ? ids.map((foundation_id) => ({ foundation_id })) : null;
+    return null;
   });
   assertEquals(results.filter((row: { id: string }) => row.id.startsWith('Little')).length, 3);
 });
@@ -513,7 +527,6 @@ Deno.test('a peer with "and" in its name also has the grants written with "&"', 
       return [{ id: 'g', foundation_id: 'f', grant_year: 2025, grant_amount: 100, grantee_name: 'ROBOTS & TUTORS', grantee_ein: null }];
     }
     if (url.includes('/funders?')) return [{ id: 'f', name: 'f', type: 'foundation' }];
-    if (url.includes('/foundation_filings?')) return [{ foundation_id: 'f' }];
     return null;
   });
   assertEquals(results.map((row: { id: string }) => row.id), ['f']);
