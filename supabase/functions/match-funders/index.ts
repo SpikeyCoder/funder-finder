@@ -142,8 +142,9 @@ const STOP_WORDS = new Set([
   'across', 'program', 'programs', 'organization', 'organizations', 'nonprofit', 'nonprofits',
 ]);
 
+// Words that names have or leave out: "and" is often "&", which is no word.
 const PEER_NAME_SUFFIX_WORDS = new Set([
-  'the', 'inc', 'llc', 'ltd', 'nfp', 'co', 'corp', 'corporation', 'company',
+  'the', 'and', 'inc', 'incorporated', 'llc', 'ltd', 'nfp', 'co', 'corp', 'corporation', 'company',
   'foundation', 'fund', 'trust', 'association', 'society', 'group', 'services',
   'service', 'organization', 'org',
 ]);
@@ -425,6 +426,7 @@ function hashKey(
 // the entire edge function until its ~150s wall clock runs out — which the
 // browser surfaces as "Failed to fetch".
 const SB_FETCH_DEFAULT_TIMEOUT_MS = 12_000;
+const SB_FETCH_BATCHES_AT_ONCE = 16;
 
 interface SbFetchOptions extends RequestInit {
   timeoutMs?: number;
@@ -1031,13 +1033,27 @@ async function sbFetchBatched<T>(
   // If small enough for a single request, just do it
   if (ids.length <= batchSize) return fetchBatch(ids);
 
-  // Split into batches and fetch in parallel
+  // Split into batches and fetch some at a time: all at once, the 200 requests
+  // for 6,000 funders wait for each other until they time out
   const batches: string[][] = [];
   for (let i = 0; i < ids.length; i += batchSize) {
     batches.push(ids.slice(i, i + batchSize));
   }
 
-  const results = await Promise.all(batches.map(fetchBatch));
+  const results: T[][] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < batches.length) {
+      const i = next++;
+      try {
+        results[i] = await fetchBatch(batches[i]);
+      } catch (e) {
+        next = batches.length; // the others needn't go on
+        throw e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: SB_FETCH_BATCHES_AT_ONCE }, worker));
 
   return results.flat();
 }
@@ -1127,14 +1143,64 @@ function peerNameTokens(value: string): string[] {
   return (trimmed.length ? trimmed : tokens).slice(0, 8);
 }
 
-function overlapRatio(a: string[], b: string[]): number {
-  if (!a.length || !b.length) return 0;
-  const bSet = new Set(b);
-  let overlap = 0;
-  for (const token of a) {
-    if (bSet.has(token)) overlap += 1;
+/**
+ * How much of the longer name the shorter one is, 0 if it has other words. Names
+ * that differ only in spaces ("YouthCare") are the same.
+ */
+function nameOverlap(a: string, b: string): number {
+  const [short, long] = [peerNameTokens(a), peerNameTokens(b)].sort((x, y) => x.length - y.length);
+  if (short.join('') === long.join('')) return 1;
+  return short.every((word) => long.includes(word)) ? short.length / long.length : 0;
+}
+
+const SPELLED_OUT = /\b(?:[a-z0-9][. ]+)+[a-z0-9]\b\.?/gi;
+
+/** The name with "N.A.M.I." and "N A M I" as "NAMI", for choosing an organization. */
+function joinInitials(name: string): string {
+  return name.replace(SPELLED_OUT, (letters) => letters.replace(/[. ]/g, ''));
+}
+
+/** The name as the grant data mostly has it, for choosing an organization: "OBrien", "Childrens", "McCormick", "and". */
+function plainName(name: string): string {
+  return joinInitials(name).replace(/['’]/g, '').replace(/\bmc (?=[a-z])/gi, 'mc').replace(/&/g, ' and ');
+}
+
+/** The organizations ProPublica finds for a name. */
+async function findListedOrganizations(name: string): Promise<Array<Record<string, unknown>>> {
+  try {
+    const res = await fetch(`${PROPUBLICA_API_BASE}/search.json?q=${encodeURIComponent(name)}`, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'FunderMatchBot/1.0 (+https://fundermatch.org)',
+      },
+    });
+    const json = res.ok ? await res.json() : null;
+    const organizations: Array<Record<string, unknown>> = Array.isArray(json?.organizations) ? json.organizations : [];
+    // An EIN is a number there, without the zeros it starts with.
+    return organizations.map((org) => ({ ...org, ein: org.ein ? String(org.ein).padStart(9, '0') : null }));
+  } catch {
+    return []; // Best-effort only.
   }
-  return overlap / Math.max(a.length, b.length);
+}
+
+/** The organizations with all these words in this order in their name that have grants here, those with the most first. */
+async function findFundedOrganizations(name: string): Promise<Array<Record<string, unknown>>> {
+  // \m: the first word starts one, or "Arc" would find "research". Without its last s, a word finds "Children's", "Childrens" and "Children S".
+  const words = peerNameTokens(joinPossessives(plainName(name))).map((word) => word.replace(/([^s])s$/, '$1'));
+  if (!words.some((word) => word.length >= 3)) return [];
+  try {
+    const res = await sbFetch(
+      `org_search?select=ein,name,state,grant_count&kind=eq.recipient&grant_count=gt.0&match_name=match.${encodeURIComponent(`\\m${words.join('.*')}`)}` +
+      '&order=grant_count.desc&limit=200',
+      { timeoutMs: 3000 },
+    );
+    const organizations: Array<Record<string, unknown>> = await res.json();
+    // Grants to many organizations have an EIN such as 000000000.
+    return organizations.filter((org) => !/^(\d)\1+$|^123456789$/.test(String(org.ein)));
+  } catch (error) {
+    console.warn('match-funders: org_search lookup failed:', error);
+    return []; // Best-effort only.
+  }
 }
 
 function pickBestPeerOrg(
@@ -1142,27 +1208,39 @@ function pickBestPeerOrg(
   query: string,
   userLocation: UserLocation,
 ): Record<string, unknown> | null {
-  const queryTokens = peerNameTokens(query);
-  const joinedQueryTokens = peerNameTokens(joinPossessives(query));
+  const fullName = (name: string) =>
+    normalizeNameForMatch(joinPossessives(plainName(name)))
+      .replace(/^the | (inc|incorporated|llc|ltd|nfp|co|corp|corporation)$/g, '');
+  const kindsOf = (name: string) =>
+    name.split(' ').filter((word) => word.length > 3 && PEER_NAME_SUFFIX_WORDS.has(word)).map((word) => word.replace(/s$/, ''));
+  const typedName = fullName(query);
+  const grantCounts = new Map(organizations.filter((org) => org.grant_count).map((org) => [org.ein, Number(org.grant_count)]));
   let best: Record<string, unknown> | null = null;
-  let bestScore = -1;
+  let bestScore = -Infinity;
 
   for (const org of organizations) {
     const name = typeof org?.name === 'string' ? org.name : '';
     if (!name) continue;
     // As written too: the S of "James S McDonnell" is an initial.
     const overlap = Math.max(
-      overlapRatio(queryTokens, peerNameTokens(name)),
-      overlapRatio(joinedQueryTokens, peerNameTokens(joinPossessives(name))),
+      nameOverlap(plainName(query), plainName(name)),
+      nameOverlap(typedName, fullName(name)),
     );
-    if (overlap <= 0) continue;
+    // Rather no organization than another one: the name is then looked up as typed.
+    if (overlap <= 0.6) continue;
 
     const orgState = normalizeState(typeof org?.state === 'string' ? org.state : null);
     const orgCity = normalizeCity(typeof org?.city === 'string' ? org.city : null);
 
     let score = overlap * 4;
+    if (fullName(name) === typedName) score += 0.5;
+    // A hospital is not its foundation, if that is what was typed.
+    const kinds = kindsOf(fullName(name));
+    if (kindsOf(typedName).some((kind) => !kinds.includes(kind))) score -= 2;
     if (userLocation.state && orgState && userLocation.state === orgState) score += 2;
     if (userLocation.city && orgCity && userLocation.city === orgCity) score += 1.5;
+    // Of several with the name, people mostly mean the one with the most grants.
+    score += Math.log10(1 + (grantCounts.get(org.ein) ?? 0));
 
     const subseccd = typeof org?.subseccd === 'number' ? org.subseccd : null;
     if (subseccd === 3) score += 0.25;
@@ -1193,27 +1271,14 @@ async function resolvePeerProfiles(
     let city: string | null = null;
     let state: string | null = null;
 
-    try {
-      const url = `${PROPUBLICA_API_BASE}/search.json?q=${encodeURIComponent(cleaned)}`;
-      const res = await fetch(url, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'FunderMatchBot/1.0 (+https://fundermatch.org)',
-        },
-      });
-      if (res.ok) {
-        const json = await res.json();
-        const organizations = Array.isArray(json?.organizations) ? json.organizations : [];
-        const best = pickBestPeerOrg(organizations, cleaned, userLocation);
-        if (best) {
-          canonicalName = typeof best.name === 'string' && best.name.trim() ? best.name.trim() : canonicalName;
-          ein = normalizedEin(String(best.ein || ''));
-          city = typeof best.city === 'string' ? best.city : null;
-          state = normalizeState(typeof best.state === 'string' ? best.state : null);
-        }
-      }
-    } catch {
-      // Best-effort only.
+    const [listed, funded] = await Promise.all([findListedOrganizations(cleaned), findFundedOrganizations(cleaned)]);
+    const best = pickBestPeerOrg([...listed, ...funded], cleaned, userLocation);
+    if (best) {
+      // Looking for "Y M C A of Dayton" would leave out its initials, and find all of Dayton.
+      if (joinInitials(String(best.name)) === best.name) canonicalName = best.name.trim() || canonicalName;
+      ein = normalizedEin(String(best.ein || ''));
+      city = typeof best.city === 'string' ? best.city : null;
+      state = normalizeState(typeof best.state === 'string' ? best.state : null);
     }
 
     return {

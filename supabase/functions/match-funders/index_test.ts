@@ -88,6 +88,24 @@ Deno.test('a peer with thousands of grants keeps every funder', async () => {
   assertEquals(requests.filter((url) => url.includes('/foundation_grants?')), []);
 });
 
+Deno.test('the funders of a large result are read some at a time', async () => {
+  const ids = Array.from({ length: 6000 }, (_, i) => `funder-${i}`);
+  const wanted = (url: string) => [...url.matchAll(/"(funder-\d+)"/g)].map((match) => match[1]);
+  let open = 0, most = 0;
+  const { results } = await post({ peerNonprofits: ['Robot Tutors'] }, async (url, body) => {
+    if (body.includes('_words')) {
+      return ids.map((id) => ({ id: `grant-${id}`, foundation_id: id, grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors' }));
+    }
+    if (!/\/(funders|foundation_filings)\?/.test(url) || !wanted(url).length) return null;
+    most = Math.max(most, ++open);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    open--;
+    return wanted(url).map((id) => url.includes('/funders?') ? { id, name: id, type: 'foundation' } : { foundation_id: id });
+  });
+  assertEquals(results.length, ids.length);
+  assert(most <= 32, `${most} at once`);
+});
+
 Deno.test('names match with and without an apostrophe', async () => {
   const names: Record<string, string> = { a: "Robot Children's Lab", b: 'ROBOT CHILDREN S LAB', c: 'Robot Childrens Lab', d: 'Robot Kids Lab' };
   const { requests, results } = await post({ peerNonprofits: ["Robot Children's Lab"] }, (url, body) => {
@@ -113,4 +131,101 @@ Deno.test('an initial S does not count against an organization', async () => {
     { ein: 123456789, name: 'James S McRobot Lab', city: 'Dayton', state: 'OH' },
   ]);
   assert(requests.some((url) => url.includes('"_eins":["123456789"]')), requests.join('\n'));
+});
+
+Deno.test('a peer is the organization with its name that has the most grants', async () => {
+  const funded = [
+    { ein: '113456789', name: "ROBOT CHILDREN'S MUSEUM", state: 'MA', grant_count: 900 },
+    { ein: '223456789', name: "ROBOT CHILDREN'S HOSPITAL", state: 'MA', grant_count: 500 },
+    { ein: '333456789', name: 'Robot Childrens Hospital', state: 'NY', grant_count: 2 },
+  ];
+  const { requests } = await post({ peerNonprofits: ["Robot Children's Hospital"] }, (url) =>
+    url.includes('/org_search?') ? funded : null, [{ ein: 333456789, name: 'Robot Childrens Hospital', city: 'Troy', state: 'NY' }]);
+  assert(requests.some((url) => url.includes('&grant_count=gt.0&match_name=match.\\mrobot.*children.*hospital')), requests.join('\n'));
+  assert(requests.some((url) => url.includes('"_eins":["223456789"]')), requests.join('\n'));
+  assert(requests.some((url) => url.includes('"_state":"MA"')), requests.join('\n'));
+});
+
+Deno.test('a peer near the project is preferred to one with somewhat more grants', async () => {
+  const { requests } = await post({ peerNonprofits: ['Robot Tutors'], locationServed: 'Seattle, WA' }, (url) =>
+    url.includes('/org_search?')
+      ? [{ ein: '113456789', name: 'Robot Tutors', state: 'OH', grant_count: 50 }, { ein: '223456789', name: 'Robot Tutors', state: 'WA', grant_count: 5 }]
+      : null);
+  assert(requests.some((url) => url.includes('"_eins":["223456789"]')), requests.join('\n'));
+});
+
+Deno.test('a peer that no organization is close to is looked up as typed', async () => {
+  const { requests } = await post({ peerNonprofits: ['Robot Tutors Dayton'] }, (url) =>
+    url.includes('/org_search?') ? [
+      { ein: '113456789', name: 'Robot Tutors Toledo', state: 'OH', grant_count: 900 },
+      { ein: '223456789', name: 'Robot Tutors in Greater Dayton', state: 'OH', grant_count: 900 },
+    ] : null,
+  [{ ein: 223456789, name: 'Dayton Zoo', city: 'Dayton', state: 'OH' }]);
+  assertEquals(requests.filter((url) => url.includes('_eins')), []);
+  assert(requests.some((url) => url.includes('robot:*') && url.includes('dayton:*') && url.includes('"_state":null')), requests.join('\n'));
+});
+
+Deno.test('the EIN of a peer keeps the zeros it starts with', async () => {
+  const { requests } = await post({ peerNonprofits: ['RobotTutors'] }, () => null, [
+    { ein: 42774441, name: 'RobotTutors Inc', city: 'Boston', state: 'MA' },
+  ]);
+  assert(requests.some((url) => url.includes('"_eins":["042774441"]')), requests.join('\n'));
+});
+
+for (const [what, typed, funded] of [
+  ['is found by an acronym with dots', 'R.O.B.O. Dayton', [
+    { ein: '113456789', name: 'Dayton Foundation', state: 'OH', grant_count: 900 },
+    { ein: '223456789', name: 'ROBO DAYTON', state: 'OH', grant_count: 5 },
+  ]],
+  ['is the foundation if one was typed', 'Robot Hospital Foundation', [
+    { ein: '113456789', name: 'Robot Hospital', state: 'OH', grant_count: 900 },
+    { ein: '223456789', name: 'Robot Hospital Foundation Inc', state: 'OH', grant_count: 20 },
+  ]],
+  ['is not a row of grants without a real EIN', 'Robot Tutors', [
+    { ein: '000000000', name: 'Robot Tutors', state: 'MA', grant_count: 900 },
+    { ein: '223456789', name: 'Robot Tutors', state: 'NY', grant_count: 5 },
+  ]],
+  ['may offer services or a service', 'Robot Family Services', [
+    { ein: '113456789', name: 'Robot Family Services', state: 'MA', grant_count: 3 },
+    { ein: '223456789', name: 'Robot Family Service', state: 'NY', grant_count: 90 },
+  ]],
+  ['may be written with & or in full', 'Robots and Tutors of the Bay', [
+    { ein: '113456789', name: 'ROBOTS AND TUTORS OF THE BAY', state: 'MA', grant_count: 3 },
+    { ein: '223456789', name: 'ROBOTS & TUTORS OF THE BAY INCORPORATED', state: 'NY', grant_count: 9 },
+  ]],
+  ['is found with its Mc apart', 'McRobot House', [
+    { ein: '223456789', name: 'MCROBOT HOUSE CHARITIES', state: 'NY', grant_count: 5 },
+  ]],
+  ["is found without the apostrophe of its name", "O'Robot House", [
+    { ein: '113456789', name: 'ROBOT HOUSE', state: 'NY', grant_count: 900 },
+    { ein: '223456789', name: 'OROBOT HOUSE', state: 'NY', grant_count: 5 },
+  ]],
+] as const) {
+  Deno.test(`a peer ${what}`, async () => {
+    const { requests } = await post({ peerNonprofits: [typed] }, (url) => {
+      const pattern = url.match(/match_name=match\.\\m([^&]*)/)?.[1];
+      // match_name has no apostrophes or dots, and initials are together.
+      return pattern ? funded.filter(({ name }) => new RegExp(`\\b${pattern}`).test(name.toLowerCase().replace('&', 'and'))) : null;
+    });
+    assert(requests.some((url) => url.includes('"_eins":["223456789"]')), requests.join('\n'));
+  });
+}
+
+Deno.test('a peer listed with its initials apart is looked up as typed', async () => {
+  const { requests } = await post({ peerNonprofits: ['ROBO of Dayton'] }, (url) =>
+    url.includes('/org_search?') ? [{ ein: '223456789', name: 'R O B O OF DAYTON', state: 'OH', grant_count: 9 }] : null);
+  assert(requests.some((url) => url.includes('"_eins":["223456789"]')), requests.join('\n'));
+  assert(requests.some((url) => url.includes('(robo:* & of & dayton:*)')), requests.join('\n'));
+});
+
+Deno.test('a peer with "and" in its name also has the grants written with "&"', async () => {
+  const { results } = await post({ peerNonprofits: ['Robots and Tutors'] }, (url, body) => {
+    if (body.includes('_words')) {
+      return [{ id: 'g', foundation_id: 'f', grant_year: 2025, grant_amount: 100, grantee_name: 'ROBOTS & TUTORS', grantee_ein: null }];
+    }
+    if (url.includes('/funders?')) return [{ id: 'f', name: 'f', type: 'foundation' }];
+    if (url.includes('/foundation_filings?')) return [{ foundation_id: 'f' }];
+    return null;
+  });
+  assertEquals(results.map((row: { id: string }) => row.id), ['f']);
 });
