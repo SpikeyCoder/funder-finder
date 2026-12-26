@@ -21,6 +21,7 @@ import { safeFetch } from '../_shared/safe_fetch.ts';
 import {
   DISCOVERY_ERROR_RECHECK_MS, DISCOVERY_MISS_RECHECK_MS, type DiscoveryResult, discoverGrantUrlsInBatch,
 } from './discovery.ts';
+import { granteeNameQuery, hasWordsInOrder } from './peer_names.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -1125,12 +1126,6 @@ function peerNameTokens(value: string): string[] {
   return (trimmed.length ? trimmed : tokens).slice(0, 8);
 }
 
-function peerIlikePattern(value: string): string | null {
-  const tokens = peerNameTokens(value).map((token) => ilikeSafeToken(token));
-  if (!tokens.length) return null;
-  return `*${tokens.join('*')}*`;
-}
-
 function overlapRatio(a: string[], b: string[]): number {
   if (!a.length || !b.length) return 0;
   const bSet = new Set(b);
@@ -1353,35 +1348,30 @@ async function fetchPeerGrantsFromDatabase(
     }
   };
 
-  // --- PARALLEL EIN batch queries ---
+  // The EIN and the name queries run together: neither needs the other's rows.
   const eins = uniqueStrings(peerProfiles.map((profile) => profile.ein || ''));
   const einBatches = chunkArray(eins, PEER_DB_EIN_BATCH_SIZE).filter((b) => b.length > 0);
-  const einBatchResults = await Promise.all(
+  const einQueries = Promise.all(
     einBatches.map((batch) => {
       const inFilter = buildInFilter(batch);
       return runQuery(`${basePath}&grantee_ein=in.${inFilter}&limit=${PEER_DB_EIN_QUERY_LIMIT}`);
     }),
   );
-  for (const rows of einBatchResults) {
-    if (grantsByKey.size >= PEER_DB_MAX_GRANTS) break;
-    appendRows(rows);
-  }
-
-  // --- PARALLEL name-based queries ---
   const nameQueries = peerProfiles
     .map((profile) => {
-      const pattern = peerIlikePattern(profile.canonicalName);
-      if (!pattern) return null;
+      const words = peerNameTokens(profile.canonicalName);
+      const nameQuery = granteeNameQuery(words);
+      if (!nameQuery) return null;
       const scopedState = profile.state || userLocation.state || null;
-      let queryPath = `${basePath}&grantee_name=ilike.${encodeURIComponent(pattern)}`;
+      let queryPath = `${basePath}&grantee_words=fts(simple).${encodeURIComponent(nameQuery)}`;
       if (scopedState) queryPath += `&grantee_state=eq.${encodeURIComponent(scopedState)}`;
       queryPath += `&limit=${PEER_DB_NAME_QUERY_LIMIT}`;
-      return { profile, queryPath };
+      return { profile, words, queryPath };
     })
-    .filter((q): q is { profile: PeerProfile; queryPath: string } => q !== null);
+    .filter((q): q is { profile: PeerProfile; words: string[]; queryPath: string } => q !== null);
 
   const nameResults = await Promise.all(
-    nameQueries.map(async ({ profile, queryPath }) => {
+    nameQueries.map(async ({ profile, words, queryPath }) => {
       let rows: GrantRow[] = [];
       let timedOut = false;
       stats.queries_attempted += 1;
@@ -1390,6 +1380,7 @@ async function fetchPeerGrantsFromDatabase(
         rows = await res.json() as GrantRow[];
         stats.queries_succeeded += 1;
         stats.rows_loaded += rows.length;
+        rows = rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words));
       } catch (error) {
         if (isSupabaseStatementTimeout(error)) {
           stats.queries_timed_out += 1;
@@ -1401,6 +1392,11 @@ async function fetchPeerGrantsFromDatabase(
       return { profile, rows, timedOut };
     }),
   );
+
+  for (const rows of await einQueries) {
+    if (grantsByKey.size >= PEER_DB_MAX_GRANTS) break;
+    appendRows(rows);
+  }
 
   const timedOutNameProfiles: PeerProfile[] = [];
   for (const { profile, rows, timedOut } of nameResults) {
