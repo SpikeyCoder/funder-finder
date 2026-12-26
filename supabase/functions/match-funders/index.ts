@@ -1172,6 +1172,12 @@ function plainName(name: string): string {
   return joinInitials(name).replace(/['’]/g, '').replace(/\bmc (?=[a-z])/gi, 'mc').replace(/&/g, ' and ');
 }
 
+/** "girls" of "Girls, Inc.": a word that finds too much without "Inc". Null for other names. */
+function wordBeforeInc(name: string): string | null {
+  const normalized = normalizeNameForMatch(joinPossessives(plainName(name)));
+  return normalized.match(/^(?:the )?([a-z0-9]{3,}) inc(?:orporated)?$/)?.[1] ?? null;
+}
+
 /** The organizations ProPublica finds for a name. */
 async function findListedOrganizations(name: string): Promise<Array<Record<string, unknown>>> {
   try {
@@ -1195,19 +1201,25 @@ async function findFundedOrganizations(name: string): Promise<Array<Record<strin
   // \m: the first word starts one, or "Arc" would find "research". Without its last s, a word finds "Children's", "Childrens" and "Children S".
   const words = peerNameTokens(joinPossessives(plainName(name))).map((word) => word.replace(/([^s])s$/, '$1'));
   if (!words.some((word) => word.length >= 3)) return [];
-  try {
-    const res = await sbFetch(
-      `org_search?select=ein,name,state,grant_count&kind=eq.recipient&grant_count=gt.0&match_name=match.${encodeURIComponent(`\\m${words.join('.*')}`)}` +
-      `&order=grant_count.desc&limit=${PEER_DB_SHARED_NAME_ORG_LIMIT}`,
-      { timeoutMs: 3000 },
-    );
-    const organizations: Array<Record<string, unknown>> = await res.json();
-    // Grants to many organizations have an EIN such as 000000000.
-    return organizations.filter((org) => !/^(\d)\1+$|^123456789$/.test(String(org.ein)));
-  } catch (error) {
-    console.warn('match-funders: org_search lookup failed:', error);
-    return []; // Best-effort only.
-  }
+  const patterns = [`\\m${words.join('.*')}`];
+  // Of the names with "girls", few of those with most grants are of Girls Inc.
+  if (wordBeforeInc(name)) patterns.push(`^(the )?${words[0]}s? inc(orporated)?\\M`);
+  const found = await Promise.all(patterns.map(async (pattern) => {
+    try {
+      const res = await sbFetch(
+        `org_search?select=ein,name,state,grant_count&kind=eq.recipient&grant_count=gt.0&match_name=match.${encodeURIComponent(pattern)}` +
+        `&order=grant_count.desc&limit=${PEER_DB_SHARED_NAME_ORG_LIMIT}`,
+        { timeoutMs: 3000 },
+      );
+      return await res.json() as Array<Record<string, unknown>>;
+    } catch (error) {
+      console.warn('match-funders: org_search lookup failed:', error);
+      return []; // Best-effort only.
+    }
+  }));
+  const organizations = [...new Map(found.flat().map((org) => [org.ein, org])).values()];
+  // Grants to many organizations have an EIN such as 000000000.
+  return organizations.filter((org) => !/^(\d)\1+$|^123456789$/.test(String(org.ein)));
 }
 
 /** The whole name for comparing, without "the" before it or "Inc" after it. */
@@ -1308,6 +1320,7 @@ async function resolvePeerProfiles(
     let city: string | null = null;
     let state: string | null = null;
     let everywhere = false;
+    let words: string[] | null = null;
 
     const [listed, funded] = await Promise.all([findListedOrganizations(cleaned), findFundedOrganizations(cleaned)]);
     const best = pickBestPeerOrg([...listed, ...funded], cleaned, userLocation);
@@ -1319,12 +1332,14 @@ async function resolvePeerProfiles(
       const stateOf = (org: Record<string, unknown> | null) => normalizeState(typeof org?.state === 'string' ? org.state : null);
       const nearby = !!userLocation.state && sharing.some((org) => stateOf(org) === userLocation.state);
       state = nearby ? userLocation.state : stateOf(best);
-      // One word would find too much in every state ("Girls Inc" is only "girls" here), and
+      const beforeInc = wordBeforeInc(cleaned);
+      if (beforeInc) words = [beforeInc, 'inc'];
+      // One word would find too much in every state, and
       // "United Way" has more grants than can be read in time: near the best one, if any, then.
       // Only the organizations found count, so a phrase like "Friends of" can pass and time out;
       // that loses nothing, as this search comes last.
-      const grantCount = funded.reduce((sum, org) => sum + (Number(org.grant_count) || 0), 0);
-      everywhere = !nearby && peerNameTokens(canonicalName).length > 1 && grantCount <= PEER_DB_SHARED_NAME_GRANT_LIMIT;
+      const grantCount = (beforeInc ? sharing : funded).reduce((sum, org) => sum + (Number(org.grant_count) || 0), 0);
+      everywhere = !nearby && (words ?? peerNameTokens(canonicalName)).length > 1 && grantCount <= PEER_DB_SHARED_NAME_GRANT_LIMIT;
     } else if (best) {
       // Looking for "Y M C A of Dayton" would leave out its initials, and find all of Dayton.
       if (joinInitials(String(best.name)) === best.name) canonicalName = best.name.trim() || canonicalName;
@@ -1337,7 +1352,7 @@ async function resolvePeerProfiles(
       input: rawInput,
       canonicalName,
       normalizedName: normalizeNameForMatch(canonicalName),
-      tokenSignature: peerNameTokens(canonicalName),
+      tokenSignature: words ?? peerNameTokens(canonicalName),
       eins: uniqueStrings(eins),
       city,
       state,
@@ -1391,6 +1406,7 @@ function grantMatchesPeerProfile(grant: GrantRow, profile: PeerProfile): boolean
   if (!grantNameNorm) return false;
   if (!profile.tokenSignature.length) return false;
 
+  if (profile.tokenSignature.at(-1) === 'inc') return hasWordsInOrder(grantNameNorm, profile.tokenSignature);
   return profile.tokenSignature.every((token) => grantNameNorm.includes(token));
 }
 
@@ -1492,7 +1508,7 @@ async function fetchPeerGrantsFromDatabase(
   const nameLimit = Math.min(PEER_DB_NAME_QUERY_LIMIT, Math.floor(PEER_DB_MAX_GRANTS / peerProfiles.length));
   const nameResults = await Promise.all(
     peerProfiles.map(async (profile) => {
-      const words = peerNameTokens(profile.canonicalName);
+      const words = profile.tokenSignature;
       const nameQuery = granteeNameQuery(words);
       if (!nameQuery) return { profile, rows: [], timedOut: false };
       const { rows, timedOut } = await peerGrants({
@@ -1585,7 +1601,7 @@ async function fetchPeerGrantsFromDatabase(
     const tokenClauses = uniqueStrings(
       timedOutNameProfiles.flatMap((profile) =>
         profile.tokenSignature
-          .filter((token) => token.length >= 3)
+          .filter((token) => token.length >= 3 && token !== 'inc')
           .map((token) => `grantee_name.ilike.*${ilikeSafeToken(token)}*`),
       ),
     ).slice(0, 10);
@@ -1652,7 +1668,7 @@ async function fetchPeerGrantsFromDatabase(
   for (const profile of peerProfiles) {
     // Without any state, the first one was of every state already.
     if (!profile.everywhere || !(profile.state || userLocation.state) || isDone()) continue;
-    const words = peerNameTokens(profile.canonicalName);
+    const words = profile.tokenSignature;
     const { rows } = await peerGrants({ _words: granteeNameQuery(words) || '', _state: null, _max: nameLimit });
     appendRows(rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)));
   }
