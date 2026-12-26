@@ -59,6 +59,7 @@ const PEER_DB_NAME_QUERY_LIMIT = 15000;
 // "Habitat for Humanity" (5,300) takes up to 6 s to look for in every state, "Children's Hospital" (8,400) 10 s.
 const PEER_DB_SHARED_NAME_GRANT_LIMIT = 8000;
 const PEER_DB_SHARED_NAME_ORG_LIMIT = 200;
+const PEER_DB_SHARED_NAME_SEARCHES_AT_ONCE = 4;
 const PEER_DB_TIMEOUT_FALLBACK_FOUNDER_LIMIT = 220;
 const PEER_DB_TIMEOUT_FALLBACK_BATCH_SIZE = 60;
 const PEER_DB_TIMEOUT_FALLBACK_QUERY_LIMIT = 1000;
@@ -235,7 +236,7 @@ interface PeerProfile {
   eins: string[];
   city: string | null;
   state: string | null;
-  /** Whether grants to its name are looked for in every state. */
+  /** Whether grants to its name are then looked for in every state too. */
   everywhere: boolean;
 }
 
@@ -1276,7 +1277,7 @@ function organizationsSharingName(
   const key = (name: unknown) =>
     normalizeNameForMatch(joinPossessives(plainName(String(name)))).split(' ')
       .filter((word) => word !== 'the' && word !== 'and')
-      .map((word) => word.replace(/([^s])s$/, '$1')).join(' ');
+      .map((word) => word === 'incorporated' ? 'inc' : word.replace(/([^s])s$/, '$1')).join(' ');
   const grants = (org: Record<string, unknown>) => Number(org.grant_count) || 0;
   const typed = key(query);
   const sharing = funded.filter((org) => `${key(org.name)} `.startsWith(`${typed} `));
@@ -1320,6 +1321,8 @@ async function resolvePeerProfiles(
       state = nearby ? userLocation.state : stateOf(best);
       // One word would find too much in every state ("Girls Inc" is only "girls" here), and
       // "United Way" has more grants than can be read in time: near the best one, if any, then.
+      // Only the organizations found count, so a phrase like "Friends of" can pass and time out;
+      // that loses nothing, as this search comes last.
       const grantCount = funded.reduce((sum, org) => sum + (Number(org.grant_count) || 0), 0);
       everywhere = !nearby && peerNameTokens(canonicalName).length > 1 && grantCount <= PEER_DB_SHARED_NAME_GRANT_LIMIT;
     } else if (best) {
@@ -1346,7 +1349,11 @@ async function resolvePeerProfiles(
   const profiles = resolved.filter((p): p is PeerProfile => p !== null);
   // Several shared names have the organizations of one between them, those with the most grants.
   const shared = profiles.filter((profile) => profile.eins.length > 1);
-  for (const profile of shared) profile.eins.splice(Math.ceil(PEER_DB_SHARED_NAME_ORG_LIMIT / shared.length));
+  for (const profile of shared) {
+    profile.eins.splice(Math.ceil(PEER_DB_SHARED_NAME_ORG_LIMIT / shared.length));
+    // One search of every state can take 6 s, so there is time for one only.
+    if (shared.length > 1) profile.everywhere = false;
+  }
 
   const dedupedByEin = new Map<string, PeerProfile>();
   const dedupedByName = new Map<string, PeerProfile>();
@@ -1477,14 +1484,12 @@ async function fetchPeerGrantsFromDatabase(
   };
 
   // The EIN and the name queries run together: neither needs the other's rows.
-  // Those of a shared name apart, so that its grants take no room from another peer's.
-  const isShared = (profile: PeerProfile) => profile.eins.length > 1;
-  const einBatches = (profiles: PeerProfile[]) =>
-    chunkArray(uniqueStrings(profiles.flatMap((profile) => profile.eins)), PEER_DB_EIN_BATCH_SIZE).filter((b) => b.length > 0);
-  const einSearches = (batches: string[][]) =>
-    Promise.all(batches.map((batch) => peerGrants({ _eins: batch, _max: PEER_DB_EIN_QUERY_LIMIT })));
-  const einQueries = einSearches(einBatches(peerProfiles.filter((profile) => !isShared(profile))));
-  const sharedEinQueries = einSearches(einBatches(peerProfiles.filter(isShared)));
+  // Of a shared name, only one organization is looked for here, and its name in one state.
+  const einQueries = Promise.all(
+    chunkArray(uniqueStrings(peerProfiles.flatMap((profile) => profile.eins.slice(0, 1))), PEER_DB_EIN_BATCH_SIZE)
+      .map((batch) => peerGrants({ _eins: batch, _max: PEER_DB_EIN_QUERY_LIMIT })),
+  );
+  const nameLimit = Math.min(PEER_DB_NAME_QUERY_LIMIT, Math.floor(PEER_DB_MAX_GRANTS / peerProfiles.length));
   const nameResults = await Promise.all(
     peerProfiles.map(async (profile) => {
       const words = peerNameTokens(profile.canonicalName);
@@ -1492,8 +1497,8 @@ async function fetchPeerGrantsFromDatabase(
       if (!nameQuery) return { profile, rows: [], timedOut: false };
       const { rows, timedOut } = await peerGrants({
         _words: nameQuery,
-        _state: profile.everywhere ? null : profile.state || userLocation.state || null,
-        _max: Math.min(PEER_DB_NAME_QUERY_LIMIT, Math.floor(PEER_DB_MAX_GRANTS / peerProfiles.length)),
+        _state: profile.state || userLocation.state || null,
+        _max: nameLimit,
       });
       return { profile, rows: rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)), timedOut };
     }),
@@ -1501,8 +1506,7 @@ async function fetchPeerGrantsFromDatabase(
 
   // If there are too many, those of the largest searches are left out, never those by a peer's own EIN.
   for (const { rows } of await einQueries) appendRows(rows);
-  const others = [...await sharedEinQueries, ...nameResults].map(({ rows }) => rows);
-  for (const rows of others.sort((a, b) => a.length - b.length)) appendRows(rows);
+  for (const { rows } of nameResults.toSorted((a, b) => a.rows.length - b.rows.length)) appendRows(rows);
 
   const timedOutNameProfiles = nameResults.filter(({ timedOut }) => timedOut).map(({ profile }) => profile);
 
@@ -1632,6 +1636,25 @@ async function fetchPeerGrantsFromDatabase(
         appendRows(rows);
       }
     }
+  }
+
+  // The rest of the shared names waits for all of those, and runs a few at a time: all at
+  // once, they take so long that other peers' searches time out.
+  const isDone = () => grantsByKey.size >= PEER_DB_MAX_GRANTS || Date.now() >= deadlineAt;
+  const moreEins = chunkArray(uniqueStrings(peerProfiles.flatMap((profile) => profile.eins.slice(1))), PEER_DB_EIN_BATCH_SIZE);
+  const worker = async () => {
+    while (moreEins.length && !isDone()) {
+      appendRows((await peerGrants({ _eins: moreEins.shift() || [], _max: PEER_DB_EIN_QUERY_LIMIT })).rows);
+    }
+  };
+  await Promise.all(Array.from({ length: PEER_DB_SHARED_NAME_SEARCHES_AT_ONCE }, worker));
+  // The search of every state reads the most, so it is last and alone.
+  for (const profile of peerProfiles) {
+    // Without any state, the first one was of every state already.
+    if (!profile.everywhere || !(profile.state || userLocation.state) || isDone()) continue;
+    const words = peerNameTokens(profile.canonicalName);
+    const { rows } = await peerGrants({ _words: granteeNameQuery(words) || '', _state: null, _max: nameLimit });
+    appendRows(rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)));
   }
 
   return {
