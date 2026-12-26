@@ -91,13 +91,14 @@ export default function Results() {
       const parsed = JSON.parse(raw);
       // Only use cache if the search params match
       if (parsed.mission === mission && parsed.locationServed === locationServed) {
-        return parsed.results as Funder[];
+        return { results: parsed.results as Funder[], more: parsed.more === true };
       }
     } catch { /* ignore */ }
     return null;
   });
 
-  const [matches, setMatches] = useState<Funder[]>(cachedResultsOnMount ?? []);
+  const [matches, setMatches] = useState<Funder[]>(cachedResultsOnMount?.results ?? []);
+  const [onlyBest, setOnlyBest] = useState(cachedResultsOnMount?.more ?? false);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [copied, setCopied] = useState<string | null>(null);
   const [loading, setLoading] = useState(!cachedResultsOnMount);
@@ -222,12 +223,13 @@ export default function Results() {
       });
 
       setMatches(rankedResults);
+      setOnlyBest(response.more === true);
       setCached(isPeerSearch ? false : response.cached);
 
       // Cache results so back-navigation doesn't trigger a re-fetch
       try {
         safeSession.setItem(RESULTS_CACHE_KEY, JSON.stringify({
-          mission, locationServed, results: rankedResults,
+          mission, locationServed, results: rankedResults, more: response.more,
         }));
       } catch { /* sessionStorage full or unavailable — ignore */ }
 
@@ -523,6 +525,12 @@ export default function Results() {
                     : `Found ${filteredMatches.length} funders aligned with your mission`}
                   {!isPeerSearchMode && cached && <span className="ml-2 text-xs text-gray-300">(cached)</span>}
                 </p>
+                {onlyBest && !error && (
+                  <p className="text-sm text-gray-400 mt-1">
+                    More foundations matched than can be listed. Sorting and filtering use only the
+                    {' '}{matches.length.toLocaleString('en-US')} best matches.
+                  </p>
+                )}
                 {!isPeerSearchMode && (
                   <p className="text-xs text-gray-400 mt-1">
                     Budget band: {BUDGET_BAND_LABEL[budgetBand]}

@@ -26,6 +26,8 @@ export async function fetchFunderByEin(ein: string): Promise<Funder | null> {
 
 export interface MatchResponse {
   results: Funder[];
+  /** Set when the search matched more funders than the best ones in results. */
+  more?: boolean;
   cached: boolean;
   error?: string;
   peers?: string[];
