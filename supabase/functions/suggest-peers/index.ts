@@ -23,6 +23,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
 import { ipRateLimit } from '../_shared/rate_limit.ts';
 import { forPrompt, mayUseAI } from './ai_allowance.ts';
+import { mapAtMost, purposeQuery } from './purpose_search.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -89,7 +90,7 @@ NONPROFIT MISSION: "${forPrompt('mission', mission)}"
 ${locationServed ? `LOCATION: ${forPrompt('locationServed', locationServed)}` : ''}
 ${budgetBand && budgetBand !== 'prefer_not_to_say' ? `BUDGET: ${forPrompt('budgetBand', budgetBand)}` : ''}
 
-Your task: generate 15-18 search terms that would appear in foundation grant PURPOSE TEXT for organizations doing SIMILAR work. These terms will be used as substring searches (SQL ilike '%term%') on grant purpose descriptions.
+Your task: generate 15-18 search terms that would appear in foundation grant PURPOSE TEXT for organizations doing SIMILAR work. These terms will be matched against grant purpose descriptions, all of a term's words together and in order.
 
 Think step by step:
 1. What KIND of nonprofit is this? (e.g., youth development org, food bank, arts education, etc.)
@@ -105,7 +106,7 @@ Generate terms in these categories:
 - LOCATION terms: the specific city/metro area if provided
 
 CRITICAL RULES:
-- Each term MUST be 1-3 words (for substring matching in grant descriptions)
+- Each term MUST be 1-3 words (a longer phrase rarely matches)
 - Use terms that literally appear in how grant makers DESCRIBE grants to these types of orgs
 - AVOID generic words: "community", "program", "services", "support", "organization"
 - MUST include the city name if location is provided
@@ -161,37 +162,6 @@ Return ONLY a JSON array of strings, nothing else.`;
     console.error('[suggest-peers] LLM expansion failed:', String(err));
     return { terms: extractMissionKeywords(mission), usedLLM: false };
   }
-}
-
-function stemWord(word: string): string {
-  if (word.length <= 5) return word;
-  const suffixes = [
-    { suffix: 'nesses', minRoot: 4 },
-    { suffix: 'ments', minRoot: 4 },
-    { suffix: 'ness', minRoot: 4 },
-    { suffix: 'ment', minRoot: 4 },
-    { suffix: 'tion', minRoot: 3 },
-    { suffix: 'sion', minRoot: 3 },
-    { suffix: 'ious', minRoot: 3 },
-    { suffix: 'eous', minRoot: 3 },
-    { suffix: 'able', minRoot: 3 },
-    { suffix: 'ible', minRoot: 3 },
-    { suffix: 'ings', minRoot: 3 },
-    { suffix: 'ors', minRoot: 4 },
-    { suffix: 'ers', minRoot: 4 },
-    { suffix: 'ing', minRoot: 3 },
-    { suffix: 'ive', minRoot: 3 },
-    { suffix: 'ous', minRoot: 3 },
-  ];
-  for (const { suffix, minRoot } of suffixes) {
-    if (word.endsWith(suffix) && word.length - suffix.length >= minRoot) {
-      return word.slice(0, word.length - suffix.length);
-    }
-  }
-  if (word.endsWith('s') && !word.endsWith('ss') && word.length > 4) {
-    return word.slice(0, -1);
-  }
-  return word;
 }
 
 function extractMissionKeywords(mission: string): string[] {
@@ -308,6 +278,8 @@ const GENERALIST_PATTERNS = [
   /\bYWCA\b/i,
 ];
 
+const QUERIES_AT_ONCE = 6;
+
 Deno.serve(async (req: Request) => {
   const requestOrigin = req.headers.get('origin');
   const headers = corsHeaders(requestOrigin);
@@ -403,54 +375,35 @@ Deno.serve(async (req: Request) => {
     const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
     // Step 2: Search grant purpose text for each term
-    // For multi-word terms, search as exact phrase; for single words, apply stemming
-    const preparedTerms = searchTerms.map((term) => {
-      const words = term.split(/\s+/);
-      if (words.length > 1) {
-        // Multi-word phrase: use as-is for exact matching
-        return { original: term, searchTerm: term };
-      }
-      // Single word: apply stemming
-      return { original: term, searchTerm: stemWord(term) };
-    });
-
-    async function runKeywordQuery(original: string, searchTerm: string) {
+    async function runKeywordQuery(term: string) {
+      const words = purposeQuery(term);
+      if (!words) return { keyword: term, rows: [], rowCount: 0, error: null };
       let query = supabase
         .from('foundation_grants')
         .select('grantee_name, grantee_city, grantee_state')
-        .ilike('purpose_text', `%${searchTerm}%`)
-        .not('purpose_text', 'is', null)
+        .textSearch('purpose_words', words, { config: 'simple' })
         .gte('grant_year', 2019)
         .limit(500);
 
       if (state) {
-        query = query.ilike('grantee_state', state);
+        // Exactly, so the index can use it: both are in capitals.
+        query = query.eq('grantee_state', state);
       }
 
       const { data, error } = await query;
       if (error) {
-        console.error(`[suggest-peers] Query error for "${searchTerm}":`, error.message);
-        return { keyword: original, rows: [] as Array<{ grantee_name: string; grantee_city: string; grantee_state: string }>, rowCount: 0, error: error.message };
+        console.error(`[suggest-peers] Query error for "${term}":`, error.message);
+        return { keyword: term, rows: [] as Array<{ grantee_name: string; grantee_city: string; grantee_state: string }>, rowCount: 0, error: error.message };
       }
       const rows = (data || []) as Array<{ grantee_name: string; grantee_city: string; grantee_state: string }>;
-      console.log(`[suggest-peers] "${original}" (search: "${searchTerm}"): ${rows.length} rows`);
-      return { keyword: original, rows, rowCount: rows.length, error: null };
+      console.log(`[suggest-peers] "${term}": ${rows.length} rows`);
+      return { keyword: term, rows, rowCount: rows.length, error: null };
     }
 
-    // Run queries in batches of 3 (LLM terms are more targeted, less DB load per query)
-    const BATCH_SIZE = 3;
-    const results: Array<{ keyword: string; rows: Array<{ grantee_name: string; grantee_city: string; grantee_state: string }>; rowCount: number; error: string | null }> = [];
-
-    for (let i = 0; i < preparedTerms.length; i += BATCH_SIZE) {
-      const batch = preparedTerms.slice(i, i + BATCH_SIZE);
-      const batchResults = await Promise.all(
-        batch.map(({ original, searchTerm }) => runKeywordQuery(original, searchTerm))
-      );
-      results.push(...batchResults);
-    }
+    const results = await mapAtMost(searchTerms, QUERIES_AT_ONCE, runKeywordQuery);
 
     const queryTime = Date.now() - startTime;
-    console.log(`[suggest-peers] All ${preparedTerms.length} queries completed in ${queryTime}ms`);
+    console.log(`[suggest-peers] All ${searchTerms.length} queries completed in ${queryTime}ms`);
 
     // Step 3: Aggregate results
     const peerMap = new Map<string, PeerData>();
@@ -561,7 +514,7 @@ Deno.serve(async (req: Request) => {
 
     const debug = {
       usedLLM,
-      keywords: preparedTerms.map(t => t.original === t.searchTerm ? t.original : `${t.original}→${t.searchTerm}`),
+      keywords: searchTerms,
       queryResults: results.map(r => ({ keyword: r.keyword, rows: r.rowCount, error: r.error })),
       candidates: scoredPeers.length,
       topCandidates: scoredPeers.slice(0, 15).map(p => ({
