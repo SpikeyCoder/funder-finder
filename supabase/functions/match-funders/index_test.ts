@@ -43,7 +43,7 @@ Deno.test('only organizations are taken as peers', async () => {
       ? ['Individuals (aggregate)', 'Robot Tutors'].map((grantee_name) => ({ grantee_name }))
       : null);
   // Each peer is looked up by its name.
-  assert(requests.some((url) => url.includes('/rpc/peer_grants') && url.includes('(robot:* & tutors:*) |')), requests.join('\n'));
+  assert(requests.some((url) => url.includes('/rpc/peer_grants') && url.includes('(robot:* & (tutors:* | tutor & s)) |')), requests.join('\n'));
   assertEquals(requests.filter((url) => /aggregate/i.test(url)), []);
 });
 
@@ -86,4 +86,31 @@ Deno.test('a peer with thousands of grants keeps every funder', async () => {
   assertEquals(results.length, COUNT);
   // The table itself gives 1,000 rows at most, whatever limit is asked for.
   assertEquals(requests.filter((url) => url.includes('/foundation_grants?')), []);
+});
+
+Deno.test('names match with and without an apostrophe', async () => {
+  const names: Record<string, string> = { a: "Robot Children's Lab", b: 'ROBOT CHILDREN S LAB', c: 'Robot Childrens Lab', d: 'Robot Kids Lab' };
+  const { requests, results } = await post({ peerNonprofits: ["Robot Children's Lab"] }, (url, body) => {
+    if (body.includes('_words')) {
+      return Object.entries(names).map(([foundation_id, grantee_name], i) => ({
+        id: `grant-${i}`, foundation_id, grant_year: 2025, grant_amount: 100, grantee_name, grantee_ein: null,
+      }));
+    }
+    if (url.includes('/funders?')) return Object.keys(names).map((id) => ({ id, name: id, type: 'foundation' }));
+    if (url.includes('/foundation_filings?')) return Object.keys(names).map((foundation_id) => ({ foundation_id }));
+    return null;
+  }, [
+    { ein: 987654321, name: 'Robot Lab', city: 'Boise', state: 'ID' },
+    { ein: 123456789, name: 'Robot Childrens Lab', city: 'Dayton', state: 'OH' },
+  ]);
+  assert(requests.some((url) => url.includes('children & s') && url.includes('"_state":"OH"')), requests.join('\n'));
+  assertEquals(results.map((row: { id: string }) => row.id).sort(), ['a', 'b', 'c']);
+});
+
+Deno.test('an initial S does not count against an organization', async () => {
+  const { requests } = await post({ peerNonprofits: ['James McRobot Lab'] }, () => null, [
+    { ein: 987654321, name: 'McRobot Lab', city: 'Boise', state: 'ID' },
+    { ein: 123456789, name: 'James S McRobot Lab', city: 'Dayton', state: 'OH' },
+  ]);
+  assert(requests.some((url) => url.includes('"_eins":["123456789"]')), requests.join('\n'));
 });

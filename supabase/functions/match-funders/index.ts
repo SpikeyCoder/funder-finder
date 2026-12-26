@@ -21,7 +21,7 @@ import { safeFetch } from '../_shared/safe_fetch.ts';
 import {
   DISCOVERY_ERROR_RECHECK_MS, DISCOVERY_MISS_RECHECK_MS, type DiscoveryResult, discoverGrantUrlsInBatch,
 } from './discovery.ts';
-import { granteeNameQuery, hasWordsInOrder } from './peer_names.ts';
+import { granteeNameQuery, hasWordsInOrder, joinPossessives } from './peer_names.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -1139,17 +1139,22 @@ function overlapRatio(a: string[], b: string[]): number {
 
 function pickBestPeerOrg(
   organizations: Array<Record<string, unknown>>,
-  queryTokens: string[],
+  query: string,
   userLocation: UserLocation,
 ): Record<string, unknown> | null {
+  const queryTokens = peerNameTokens(query);
+  const joinedQueryTokens = peerNameTokens(joinPossessives(query));
   let best: Record<string, unknown> | null = null;
   let bestScore = -1;
 
   for (const org of organizations) {
     const name = typeof org?.name === 'string' ? org.name : '';
     if (!name) continue;
-    const orgTokens = peerNameTokens(name);
-    const overlap = overlapRatio(queryTokens, orgTokens);
+    // As written too: the S of "James S McDonnell" is an initial.
+    const overlap = Math.max(
+      overlapRatio(queryTokens, peerNameTokens(name)),
+      overlapRatio(joinedQueryTokens, peerNameTokens(joinPossessives(name))),
+    );
     if (overlap <= 0) continue;
 
     const orgState = normalizeState(typeof org?.state === 'string' ? org.state : null);
@@ -1199,7 +1204,7 @@ async function resolvePeerProfiles(
       if (res.ok) {
         const json = await res.json();
         const organizations = Array.isArray(json?.organizations) ? json.organizations : [];
-        const best = pickBestPeerOrg(organizations, cleanedTokens, userLocation);
+        const best = pickBestPeerOrg(organizations, cleaned, userLocation);
         if (best) {
           canonicalName = typeof best.name === 'string' && best.name.trim() ? best.name.trim() : canonicalName;
           ein = normalizedEin(String(best.ein || ''));
@@ -1257,7 +1262,7 @@ function grantMatchesPeerProfile(grant: GrantRow, profile: PeerProfile): boolean
   const grantEin = normalizedEin(grant.grantee_ein);
   if (profile.ein && grantEin && profile.ein === grantEin) return true;
 
-  const grantNameNorm = normalizeNameForMatch(grant.grantee_name || '');
+  const grantNameNorm = normalizeNameForMatch(joinPossessives(grant.grantee_name || ''));
   if (!grantNameNorm) return false;
   if (!profile.tokenSignature.length) return false;
 
@@ -2987,7 +2992,7 @@ Deno.serve(async (req) => {
 
           const granteeBestGrant = new Map<string, GrantRow & { matchedPeers: string[] }>();
           for (const grant of grants) {
-            const key = `${normalizedEin(grant.grantee_ein) || ''}|${normalizeNameForMatch(grant.grantee_name)}`;
+            const key = `${normalizedEin(grant.grantee_ein) || ''}|${normalizeNameForMatch(joinPossessives(grant.grantee_name))}`;
             const existing = granteeBestGrant.get(key);
             if (!existing) {
               granteeBestGrant.set(key, grant);
