@@ -283,6 +283,24 @@ Deno.test('a name with "Inc" is still shared if the lookup without it fails', as
   assert(requests.some((url) => url.includes('((robots | (robot <-> s)) <-> (inc | incorporated)) | robotsinc')), requests.join('\n'));
 });
 
+Deno.test('a shared name with "Inc" takes nothing from another shared name', async () => {
+  const tutors = sharing('Robot Tutors', Array.from({ length: 170 }, (_, i) => ({ ein: String(410000000 + i), name: `Robot Tutors of City ${i}`, state: 'OH', grant_count: 1 })));
+  const gears = (sharing('Gears Inc') as Array<{ ein: string }>).map((org) => ({ ...org, ein: `5${org.ein.slice(1)}` }));
+  const searches = async (peers: string[]) => {
+    const { requests } = await post({ peerNonprofits: peers }, (url) =>
+      !url.includes('/org_search?') ? null : url.includes('tutor') ? tutors : gears);
+    return requests.filter((url) => url.includes('/rpc/peer_grants')).map((url) => JSON.parse(url.slice(url.indexOf('{'))));
+  };
+  const everywhere = (all: Array<{ _words?: string; _state?: string }>) => all.filter((search) => search._words && !search._state).map((search) => search._words);
+  const tutorEins = (all: Array<{ _eins?: string[] }>) => all.flatMap((search) => search._eins ?? []).filter((ein) => !ein.startsWith('5')).sort();
+  const alone = await searches(['Robot Tutors']);
+  const both = await searches(['Gears Inc', 'Robot Tutors']);
+  assertEquals(everywhere(alone).length, 1);
+  assertEquals(everywhere(both).length, 2);
+  assert(everywhere(both).includes(everywhere(alone)[0]));
+  assertEquals(tutorEins(both), tutorEins(alone));
+});
+
 Deno.test('one organization typed with "Inc" is found without it', async () => {
   const { eins, names } = await grantSearches('Robots Inc', [{ ein: '110000002', name: 'Robots', state: 'OH', grant_count: 20 }]);
   assertEquals([eins, names], [['110000002'], ['OH']]);

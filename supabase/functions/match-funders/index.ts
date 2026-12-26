@@ -1363,7 +1363,8 @@ async function resolvePeerProfiles(
   const resolved = await Promise.all(peerInputs.map(resolveOne));
   const profiles = resolved.filter((p): p is PeerProfile => p !== null);
   // Several shared names have the organizations of one between them, those with the most grants.
-  const shared = profiles.filter((profile) => profile.eins.length > 1);
+  // One like "Girls Inc" doesn't count: it has few, and is found fast in every state.
+  const shared = profiles.filter((profile) => profile.eins.length > 1 && profile.tokenSignature.at(-1) !== 'inc');
   for (const profile of shared) {
     profile.eins.splice(Math.ceil(PEER_DB_SHARED_NAME_ORG_LIMIT / shared.length));
     // One search of every state can take 6 s, so there is time for one only.
