@@ -66,6 +66,9 @@ const PEER_DB_SHARED_NAME_SEARCHES_AT_ONCE = 4;
 const PEER_DB_EVERY_STATE_TIME_MS = 30_000;
 // The URL is 6 KB then; it can have 8.
 const PEER_FUNDERS_PER_REQUEST = 300;
+// Funders returned at most, the best first. A search of a few large nonprofits matches many
+// more, and reading and sending them all takes much of the computing time there is.
+const PEER_MAX_RESULTS = 5_000;
 const PEER_DB_TIMEOUT_FALLBACK_FOUNDER_LIMIT = 220;
 const PEER_DB_TIMEOUT_FALLBACK_BATCH_SIZE = 60;
 const PEER_DB_TIMEOUT_FALLBACK_QUERY_LIMIT = 1000;
@@ -3169,6 +3172,21 @@ Deno.serve(async (req) => {
         });
       }
 
+      const fits = new Map(foundationIds.map((id) => {
+        const grantCount = grantsByFoundation.get(id)?.length ?? 0;
+        const peerCount = peerSetByFoundation.get(id)?.size ?? 0;
+        const coverage = clamp01(peerCount / Math.max(peerProfiles.length, 1));
+        const score = Number(clamp01(coverage * 0.75 + clamp01(grantCount / 8) * 0.25).toFixed(4));
+        return [id, { score, peerCount, grantCount }];
+      }));
+      foundationIds.sort((idA, idB) => {
+        const a = fits.get(idA)!;
+        const b = fits.get(idB)!;
+        return b.score - a.score || b.peerCount - a.peerCount || b.grantCount - a.grantCount;
+      });
+      const more = foundationIds.length > PEER_MAX_RESULTS;
+      foundationIds = foundationIds.slice(0, PEER_MAX_RESULTS);
+
       // With each funder one of its parsed filings, if it has any. In few requests, as hundreds
       // take much of the computing time there is.
       const funders = await sbFetchBatched<FunderRow & { foundation_filings: unknown[] }>(
@@ -3207,10 +3225,7 @@ Deno.serve(async (req) => {
         .filter((funder) => parsedFoundationIds.has(funder.id) || liveMatchedFoundationIds.has(funder.id))
         .map((funder) => {
           const grants = grantsByFoundation.get(funder.id) || [];
-          const peerCoverageCount = (peerSetByFoundation.get(funder.id) || new Set()).size;
-          const coverage = clamp01(peerCoverageCount / Math.max(peerProfiles.length, 1));
-          const grantCountSignal = clamp01(grants.length / 8);
-          const fitScore = clamp01(coverage * 0.75 + grantCountSignal * 0.25);
+          const { score: fitScore, peerCount: peerCoverageCount } = fits.get(funder.id)!;
 
           const granteeBestGrant = new Map<string, GrantRow & { matchedPeers: string[] }>();
           for (const grant of grants) {
@@ -3264,8 +3279,8 @@ Deno.serve(async (req) => {
 
           return {
             ...funder,
-            score: Number(fitScore.toFixed(4)),
-            fit_score: Number(fitScore.toFixed(4)),
+            score: fitScore,
+            fit_score: fitScore,
             reason: fitExplanation,
             fit_explanation: fitExplanation,
             limited_grant_history_data: false,
@@ -3278,14 +3293,7 @@ Deno.serve(async (req) => {
             live_990_query_count: liveGrantCount,
           };
         })
-        .filter((row) => (row.similar_past_grantees?.length || 0) > 0)
-        .sort((a, b) => {
-          const scoreDiff = (b.fit_score || 0) - (a.fit_score || 0);
-          if (scoreDiff !== 0) return scoreDiff;
-          const coverageDiff = (b.peer_coverage_count || 0) - (a.peer_coverage_count || 0);
-          if (coverageDiff !== 0) return coverageDiff;
-          return (b.peer_match_count || 0) - (a.peer_match_count || 0);
-        });
+        .filter((row) => (row.similar_past_grantees?.length || 0) > 0);
 
       // Enrich grantee EINs from recipient_organizations where missing
       await enrichGranteeEins(results);
@@ -3295,6 +3303,7 @@ Deno.serve(async (req) => {
 
       return new Response(JSON.stringify({
         results,
+        ...(more ? { more } : {}),
         cached: false,
         query_check_run: queryCheckRan,
         ...(suggestedPeers.length ? { peers: suggestedPeers } : {}),

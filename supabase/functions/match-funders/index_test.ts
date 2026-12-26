@@ -47,7 +47,8 @@ async function post(
   try {
     const res = await handler(new Request('http://fn.test', { method: 'POST', body: JSON.stringify(body) }));
     assertEquals(res.status, 200);
-    return { requests, results: (await res.json()).results };
+    const { results, more } = await res.json();
+    return { requests, results, more };
   } finally {
     globalThis.fetch = real;
   }
@@ -125,7 +126,7 @@ Deno.test('a peer with thousands of grants keeps every funder', async () => {
 });
 
 Deno.test('the funders of a large result are read some at a time', async () => {
-  const ids = Array.from({ length: 6000 }, (_, i) => `funder-${i}`);
+  const ids = Array.from({ length: 4500 }, (_, i) => `funder-${i}`);
   const wanted = (url: string) => [...url.matchAll(/"(funder-\d+)"/g)].map((match) => match[1]);
   let open = 0, most = 0;
   const { requests, results } = await post({ peerNonprofits: ['Robot Tutors'] }, async (url, body) => {
@@ -567,4 +568,26 @@ Deno.test('a peer with "and" in its name also has the grants written with "&"', 
     return null;
   });
   assertEquals(results.map((row: { id: string }) => row.id), ['f']);
+});
+
+Deno.test('of very many funders the best are returned, and only those are looked up', async () => {
+  const search = async (count: number) => {
+    // The last funders have the most grants; the others are found first.
+    const grants = Array.from({ length: count }, (_, i) => ({ id: `${i}`, foundation_id: `f${i}`, grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors', grantee_ein: null }));
+    const last = [1, 2, 2].flatMap((more, i) => Array.from({ length: more }, (_, j) => ({ ...grants[count - 1 - i], id: `more-${i}-${j}` })));
+    const lookedUp = new Set<string>();
+    const answer = await post({ peerNonprofits: ['Robot Tutors'] }, (url, body) => {
+      if (body.includes('_words')) return [...grants, ...last];
+      const ids = [...url.matchAll(/"(f\d+)"/g)].map((match) => match[1]);
+      if (!url.includes('/funders?')) return null;
+      for (const id of ids) lookedUp.add(id);
+      return ids.map((id) => ({ id, name: id, type: 'foundation' }));
+    });
+    return { ids: answer.results.map((row: { id: string }) => row.id), more: answer.more, lookedUp: lookedUp.size };
+  };
+  const { ids, more, lookedUp } = await search(5003);
+  assertEquals([ids.length, lookedUp, more], [5000, 5000, true]);
+  assertEquals(ids.slice(0, 4), ['f5000', 'f5001', 'f5002', 'f0']);
+  const all = await search(5000);
+  assertEquals([all.ids.length, all.more], [5000, undefined]);
 });
