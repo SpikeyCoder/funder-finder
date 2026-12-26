@@ -22,10 +22,10 @@ const SURE = { deadline: "2030-01-31", confidence: "high", sure: true };
 /** Adds grants; returns the lookups made and what they saved, once they are done. */
 async function add(
   body: Record<string, unknown>,
-  { funders = [funder()], found = SURE as Record<string, unknown>, websiteStatus = 200 } = {},
+  { funders = [funder()], found = SURE as Record<string, unknown>, websiteStatus = 200, website = null as string | null } = {},
 ) {
   // deno-lint-ignore no-explicit-any
-  const saved: any[] = [], websites: string[] = [], deadlines: string[] = [];
+  const saved: any[] = [], websites: string[] = [], deadlines: string[] = [], funderPages: boolean[] = [];
   const askedAs = new Set<string | null>();
   let done: Promise<unknown> = Promise.resolve();
   // deno-lint-ignore no-explicit-any
@@ -38,9 +38,10 @@ async function add(
       const asked = await req.json();
       if (at === "lookup-funder-website") {
         websites.push(asked.funder_ein);
-        return Response.json({ url: null }, { status: websiteStatus });
+        return Response.json({ url: website }, { status: websiteStatus });
       }
       deadlines.push(asked.url);
+      funderPages.push(asked.funder_page);
       return Response.json(found);
     }
     if (at === "project_permission") return Response.json([{ owner_id: "me", permission: "owner" }]);
@@ -71,7 +72,7 @@ async function add(
     }));
     assertEquals(res.ok, true, await res.text());
     await done;
-    return { saved, websites, deadlines, askedAs: [...askedAs] };
+    return { saved, websites, deadlines, funderPages, askedAs: [...askedAs] };
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -144,4 +145,42 @@ test("an EIN typed with a dash or without its zero is found", async () => {
 test("a website lookup that fails doesn't stop the deadline", async () => {
   const { saved } = await add(ONE, { funders: [funder({ programs_url: "https://f.test/p" })], websiteStatus: 500 });
   assertEquals(saved.length, 1);
+});
+
+test("a website only found now is then read for the deadline", async () => {
+  const { websites, deadlines, funderPages, saved: [saved] } = await add(ONE, { website: "https://f.test" });
+  assertEquals([websites, deadlines, funderPages], [[EIN], ["https://f.test"], [true]]);
+  assertEquals([saved.deadline, saved.grant_url], ["2030-01-31", "https://f.test"]);
+  assertEquals((await add(ONE, { website: "javascript:alert(1)" })).deadlines, []);
+});
+
+test("the page the date is on is saved, with what is due when", async () => {
+  const found = { ...SURE, url: "https://f.test/dates", steps: "Letter of inquiry by January 31, 2030" };
+  const { saved: [saved] } = await add(ONE, { funders: [funder({ website: "https://f.test" })], found });
+  assertEquals([saved.grant_url, saved.deadline_sync_note], ["https://f.test/dates", found.steps]);
+  const typed = await add({ ...ONE, grant_url: "https://f.test/arts" }, { found });
+  assertEquals([typed.saved[0].grant_url, typed.funderPages], ["https://f.test/arts", [false]]);
+});
+
+test("a typed grant's link is read though its funder isn't known", async () => {
+  const typed = { funder_name: "F", grant_url: "https://f.test/arts" };
+  const { websites, deadlines, saved } = await add(typed);
+  assertEquals([websites, deadlines, saved.length], [[], ["https://f.test/arts"], 1]);
+  assertEquals((await add({ funder_name: "F" })).deadlines, []);
+  const rows = ["A", " a", "B"].map((funder_name, i) => ({ funder_name, grant_title: `T${i}`, url: "https://f.test/arts" }));
+  assertEquals((await add({ import: true, rows })).deadlines.length, 2);
+});
+
+test("at most ten deadlines are looked up, those of websites only found now included", async () => {
+  const eins = Array.from({ length: 8 }, (_, i) => String(100000000 + i));
+  const rows = eins.flatMap((funder_ein) => [{ funder_name: "A" + funder_ein, funder_ein }, { funder_name: "B" + funder_ein, url: "https://f.test" }]);
+  const { websites, deadlines } = await add({ import: true, rows }, { funders: eins.map((foundation_ein) => funder({ foundation_ein })), website: "https://g.test" });
+  assertEquals([websites.length, deadlines.filter((d) => d.includes("f.test")).length, deadlines.filter((d) => d.includes("g.test")).length], [8, 8, 2]);
+});
+
+test("the websites a deadline waits for are looked up first", async () => {
+  const eins = Array.from({ length: 20 }, (_, i) => String(100000000 + i));
+  const rows = eins.map((funder_ein, i) => ({ funder_name: "F" + i, funder_ein, deadline: i < 10 ? "2030-02-01" : null }));
+  const { websites, deadlines } = await add({ import: true, rows }, { funders: eins.map((foundation_ein) => funder({ foundation_ein })), website: "https://g.test" });
+  assertEquals([websites.sort(), deadlines.length], [eins.slice(10), 10]);
 });

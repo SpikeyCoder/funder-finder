@@ -219,6 +219,8 @@ export interface TrackedGrant {
   status_id: string;
   amount: number | null;
   deadline: string | null;
+  /** What is due when, if the deadline isn't simply an application's. */
+  deadline_sync_note?: string | null;
   grant_url: string | null;
   notes: string | null;
   source: string;

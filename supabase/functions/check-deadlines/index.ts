@@ -325,8 +325,8 @@ async function syncDeadlinesFromUrls(supabase: any): Promise<number> {
   let synced = 0;
 
   for (const grant of grants) {
-    let extracted: { deadline: string | null; confidence: string; notes: string; sure: boolean } = {
-      deadline: null, confidence: 'error', notes: '', sure: false,
+    let extracted: { deadline: string | null; confidence: string; steps: string | null; sure: boolean } = {
+      deadline: null, confidence: 'error', steps: null, sure: false,
     };
 
     try {
@@ -346,21 +346,19 @@ async function syncDeadlinesFromUrls(supabase: any): Promise<number> {
         extracted = {
           deadline: typeof data.deadline === 'string' ? data.deadline : null,
           confidence: typeof data.confidence === 'string' ? data.confidence : 'none',
-          notes: typeof data.notes === 'string' ? data.notes : '',
+          steps: typeof data.steps === 'string' ? data.steps : null,
           sure: data.sure === true,
         };
       } else {
-        extracted.notes = `Extractor returned HTTP ${resp.status}`;
+        console.error('[syncDeadlinesFromUrls] HTTP', resp.status, 'for grant', grant.id);
       }
     } catch (err: any) {
       console.error('[syncDeadlinesFromUrls] fetch error for grant', grant.id, err?.message);
-      extracted.notes = 'Could not reach extractor';
     }
 
     const updates: Record<string, unknown> = {
       deadline_synced_at: new Date().toISOString(),
       deadline_sync_status: extracted.confidence,
-      deadline_sync_note: extracted.notes?.slice(0, 500) || null,
     };
 
     // Only write a deadline the page states and that hasn't passed. Any other is
@@ -373,6 +371,8 @@ async function syncDeadlinesFromUrls(supabase: any): Promise<number> {
       extracted.deadline !== grant.deadline
     ) {
       updates.deadline = extracted.deadline;
+      // Shown under the date: what is due when
+      updates.deadline_sync_note = extracted.steps;
       synced++;
     }
 
