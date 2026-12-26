@@ -326,13 +326,19 @@ Deno.test('a shared name typed with an apostrophe does not find longer words', a
   assert(requests.some((url) => url.includes('"_words":"(st & (robots:* | robot & s))')), requests.join('\n'));
 });
 
-Deno.test('several shared names have the organizations of one between them', async () => {
-  const funded = (name: string, from: number) => Array.from({ length: 150 }, (_, i) =>
-    ({ ein: String(from + i), name: `${name} of Town ${i}`, state: `${'ABCDEFGHIJKL'[i % 12]}A`, grant_count: 10 }));
-  const { requests } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, (url) =>
-    url.includes('/org_search?') ? url.includes('tutor') ? funded('Robot Tutors', 210000000) : funded('Robot Clubs', 310000000) : null);
-  const eins = requests.flatMap((url) => JSON.parse(url.match(/"_eins":(\[[^\]]*\])/)?.[1] ?? '[]'));
-  assertEquals([eins.length, eins.filter((ein) => ein.startsWith('3')).length], [200, 100]);
+Deno.test('up to three shared names keep their organizations, and more divide them', async () => {
+  const names = ['Robot Tutors', 'Robot Clubs', 'Robot Labs', 'Robot Camps'];
+  const counts = async (peers: string[]) => {
+    const { requests } = await post({ peerNonprofits: peers }, (url) => {
+      const n = names.findIndex((name) => url.includes(name.toLowerCase().slice(6, -1)));
+      return !url.includes('/org_search?') ? null : Array.from({ length: 199 }, (_, i) =>
+        ({ ein: String((n + 2) * 100000000 + i + 1), name: `${names[n]} of Town ${i}`, state: `${'ABCDEFGHIJKL'[i % 12]}A`, grant_count: 10 }));
+    });
+    const eins = requests.flatMap((url) => JSON.parse(url.match(/"_eins":(\[[^\]]*\])/)?.[1] ?? '[]'));
+    return peers.map((_, n) => eins.filter((ein) => ein.startsWith(String(n + 2))).length);
+  };
+  assertEquals(await counts(names.slice(0, 3)), [199, 199, 199]);
+  assertEquals(await counts(names), [150, 150, 150, 150]);
 });
 
 Deno.test('a peer beside a shared name is looked for with one of its organizations', async () => {
@@ -371,11 +377,105 @@ Deno.test('the rest of a shared name waits for the other searches, and the whole
   assertEquals([endedAtStart[13], last.includes('"_state":null')], [13, true]);
 });
 
-Deno.test('two shared names are not looked for in every state', async () => {
-  const { requests } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, (url) =>
-    url.includes('/org_search?') ? sharing(url.includes('tutor') ? 'Robot Tutors' : 'Robot Clubs',
-      [{ ein: '110000002', name: url.includes('tutor') ? 'Robot Tutors' : 'Robot Clubs', state: 'OH', grant_count: 20 }]) : null);
-  assertEquals(requests.filter((url) => url.includes('"_words"')).map((url) => url.includes('"_state":null')), [false, false]);
+/** "Robot Tutors" or "Robot Clubs", both shared, as `url` asks. */
+const twoSharedNames = (url: string) => {
+  const name = url.includes('tutor') ? 'Robot Tutors' : 'Robot Clubs';
+  return sharing(name, [{ ein: '110000002', name, state: 'OH', grant_count: 20 }]);
+};
+const everyStateSearches = (requests: string[]) => requests.filter((url) => url.includes('"_words"') && url.includes('"_state":null'));
+
+Deno.test('two shared names are both looked for in every state, one at a time', async () => {
+  let running = 0;
+  let most = 0;
+  const { requests } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, async (url, body) => {
+    if (url.includes('/org_search?')) return twoSharedNames(url);
+    if (!body.includes('"_state":null')) return null;
+    most = Math.max(most, running += 1);
+    await new Promise((done) => setTimeout(done, 5));
+    running -= 1;
+    return null;
+  });
+  assertEquals(everyStateSearches(requests).map((url) => url.includes('tutors:*')), [true, false]);
+  assertEquals(most, 1);
+});
+
+Deno.test('a search of every state that takes too long is tried once more, after the others', async () => {
+  const { requests } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, (url, body) => {
+    if (url.includes('/org_search?')) return twoSharedNames(url);
+    if (body.includes('"_state":null') && body.includes('tutors:*')) throw new Error('canceling statement due to statement timeout');
+    return null;
+  });
+  assertEquals(everyStateSearches(requests).map((url) => url.includes('tutors:*')), [true, false, true]);
+});
+
+Deno.test('the organizations of a shared name are looked for after another has filled the room', async () => {
+  // Those of the clubs start with 6 and 7.
+  const orgs = (url: string) => (twoSharedNames(url) as Array<{ ein: string }>)
+    .map((org) => url.includes('tutor') ? org : { ...org, ein: String(Number(org.ein) + 500000000) });
+  const { requests } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, (url, body) => {
+    if (url.includes('/org_search?')) return orgs(url);
+    if (!body.includes('"_eins"')) return null;
+    return Array.from({ length: 41000 }, (_, i) => ({ id: `${i}`, foundation_id: 'one', grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors', grantee_ein: null }));
+  });
+  const eins = requests.flatMap((url) => JSON.parse(url.match(/"_eins":(\[[^\]]*\])/)?.[1] ?? '[]'));
+  assertEquals(eins.filter((ein) => /^[67]/.test(ein)).length, 31);
+});
+
+for (const [what, lateFrom] of [['once one has run', '"_state":null'], ['but the first', '"_eins"']]) {
+  Deno.test(`no search of every state starts late in a request, ${what}`, async () => {
+    const realNow = Date.now;
+    let late = 0;
+    Date.now = () => realNow() + late;
+    try {
+      const { requests } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, (url, body) => {
+        if (url.includes('/org_search?')) return twoSharedNames(url);
+        if (body.includes(lateFrom)) late = 31_000;
+        return null;
+      });
+      assertEquals(everyStateSearches(requests).length, 1);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+}
+
+Deno.test('shared names with very many grants have as many each, and every funder', async () => {
+  const grants = (name: string) => Array.from({ length: 30000 }, (_, i) => ({
+    // The oldest are of funders with no other.
+    id: `${name}-${i}`, foundation_id: `${name}-${i < 29990 ? i % 10 : i}`, grant_year: i < 29990 ? 2025 : 2021, grant_amount: 100, grantee_name: name, grantee_ein: null,
+  }));
+  const { requests, results } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, (url, body) => {
+    if (url.includes('/org_search?')) return twoSharedNames(url);
+    if (body.includes('"_state":null')) return grants(body.includes('tutors:*') ? 'Robot Tutors' : 'Robot Clubs');
+    const ids = [...new Set([...url.matchAll(/"(Robot (?:Tutors|Clubs)-\d+)"/g)].map((match) => match[1]))];
+    if (url.includes('/funders?')) return ids.map((id) => ({ id, name: id, type: 'foundation' }));
+    return url.includes('/foundation_filings?') ? ids.map((foundation_id) => ({ foundation_id })) : null;
+  });
+  assertEquals(everyStateSearches(requests).every((url) => url.includes('"_max":40000')), true);
+  assertEquals(results.length, 40);
+  const grantsFor = (name: string) => results.filter((row: { id: string }) => row.id.startsWith(name))
+    .reduce((sum: number, row: { peer_match_count: number }) => sum + row.peer_match_count, 0);
+  assertEquals([grantsFor('Robot Tutors'), grantsFor('Robot Clubs')], [20010, 20000]);
+});
+
+Deno.test('a funder of two names counts for both when there is no more room', async () => {
+  const { results } = await post({ peerNonprofits: ['Robot Tutors', 'Robot Clubs'] }, (url, body) => {
+    if (url.includes('/org_search?')) return twoSharedNames(url);
+    if (body.includes('"_state":null')) {
+      const name = body.includes('tutors:*') ? 'Robot Tutors' : 'Robot Clubs';
+      const count = name === 'Robot Tutors' ? 3 : 30000;
+      // The last grant to the clubs is of the funder of the tutors.
+      return Array.from({ length: count }, (_, i) => ({ id: `${name}-${i}`, foundation_id: count === 3 || i === count - 1 ? 'both' : 'clubs',
+        grant_year: 2025, grant_amount: 100, grantee_name: name, grantee_ein: null }));
+    }
+    if (body.includes('"_eins"')) {
+      return Array.from({ length: 20000 }, (_, i) => ({ id: `${i}`, foundation_id: 'other', grant_year: 2025, grant_amount: 100, grantee_name: 'Robot Tutors', grantee_ein: null }));
+    }
+    const ids = ['both', 'clubs', 'other'].filter((id) => url.includes(`"${id}"`));
+    if (url.includes('/funders?')) return ids.map((id) => ({ id, name: id, type: 'foundation' }));
+    return url.includes('/foundation_filings?') ? ids.map((foundation_id) => ({ foundation_id })) : null;
+  });
+  assertEquals(results.find((row: { id: string }) => row.id === 'both')?.peer_coverage_count, 2);
 });
 
 Deno.test('a peer with few grants keeps them beside one with very many', async () => {

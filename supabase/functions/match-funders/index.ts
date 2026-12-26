@@ -51,7 +51,7 @@ const PEER_FULL_TEXT_MAX_QUERY_TERMS = 8;
 const PEER_FULL_TEXT_MAX_CANDIDATES = 80;
 const PEER_FULL_TEXT_MAX_FETCHES = 20;
 const PEER_FULL_TEXT_MAX_PAGES_PER_QUERY = 2;
-// Shared by the name searches: more could need more memory than a function has.
+// Many more could need more memory than a function has. Above it, only a funder's first grant in each search is kept.
 const PEER_DB_MAX_GRANTS = 40000;
 const PEER_DB_EIN_BATCH_SIZE = 20;
 const PEER_DB_EIN_QUERY_LIMIT = 12000;
@@ -59,7 +59,11 @@ const PEER_DB_NAME_QUERY_LIMIT = 15000;
 // "Habitat for Humanity" (5,300) takes up to 6 s to look for in every state, "Children's Hospital" (8,400) 10 s.
 const PEER_DB_SHARED_NAME_GRANT_LIMIT = 8000;
 const PEER_DB_SHARED_NAME_ORG_LIMIT = 200;
+// Of all such names together.
+const PEER_DB_SHARED_NAMES_ORG_LIMIT = 600;
 const PEER_DB_SHARED_NAME_SEARCHES_AT_ONCE = 4;
+// What another such search and looking up the funders after it can take.
+const PEER_DB_EVERY_STATE_TIME_MS = 30_000;
 const PEER_DB_TIMEOUT_FALLBACK_FOUNDER_LIMIT = 220;
 const PEER_DB_TIMEOUT_FALLBACK_BATCH_SIZE = 60;
 const PEER_DB_TIMEOUT_FALLBACK_QUERY_LIMIT = 1000;
@@ -1336,8 +1340,7 @@ async function resolvePeerProfiles(
       if (beforeInc) words = [beforeInc, 'inc'];
       // One word would find too much in every state, and
       // "United Way" has more grants than can be read in time: near the best one, if any, then.
-      // Only the organizations found count, so a phrase like "Friends of" can pass and time out;
-      // that loses nothing, as this search comes last.
+      // Only the organizations found count, so a phrase like "Friends of" can pass and time out.
       const grantCount = (beforeInc ? sharing : funded).reduce((sum, org) => sum + (Number(org.grant_count) || 0), 0);
       everywhere = !nearby && (words ?? peerNameTokens(canonicalName)).length > 1 && grantCount <= PEER_DB_SHARED_NAME_GRANT_LIMIT;
     } else if (best) {
@@ -1362,13 +1365,11 @@ async function resolvePeerProfiles(
 
   const resolved = await Promise.all(peerInputs.map(resolveOne));
   const profiles = resolved.filter((p): p is PeerProfile => p !== null);
-  // Several shared names have the organizations of one between them, those with the most grants.
-  // One like "Girls Inc" doesn't count: it has few, and is found fast in every state.
+  // Many shared names divide the organizations between them, each keeping those with the most grants.
+  // One like "Girls Inc" doesn't count: it has few.
   const shared = profiles.filter((profile) => profile.eins.length > 1 && profile.tokenSignature.at(-1) !== 'inc');
   for (const profile of shared) {
-    profile.eins.splice(Math.ceil(PEER_DB_SHARED_NAME_ORG_LIMIT / shared.length));
-    // One search of every state can take 6 s, so there is time for one only.
-    if (shared.length > 1) profile.everywhere = false;
+    profile.eins.splice(Math.min(PEER_DB_SHARED_NAME_ORG_LIMIT, Math.floor(PEER_DB_SHARED_NAMES_ORG_LIMIT / shared.length)));
   }
 
   const dedupedByEin = new Map<string, PeerProfile>();
@@ -1464,9 +1465,13 @@ async function fetchPeerGrantsFromDatabase(
   const orderAndYear = `&grant_year=gte.${MIN_GRANT_YEAR}&order=grant_year.desc,grant_amount.desc`;
   const basePath = `foundation_grants?select=${selectColumns}${orderAndYear}`;
 
-  const appendRows = (rows: GrantRow[]) => {
+  /** Keeps the first `room` of a search's grants, and after them only the first grant of each funder that has none among those kept. */
+  const appendRows = (rows: GrantRow[], room = PEER_DB_MAX_GRANTS - grantsByKey.size) => {
+    const full = grantsByKey.size + room;
+    const funderIds = new Set<string>();
     for (const row of rows) {
-      if (grantsByKey.size >= PEER_DB_MAX_GRANTS) break;
+      if (grantsByKey.size >= full && funderIds.has(row.foundation_id)) continue;
+      funderIds.add(row.foundation_id);
       const key = row.id || [
         row.foundation_id,
         row.grant_year,
@@ -1657,21 +1662,34 @@ async function fetchPeerGrantsFromDatabase(
 
   // The rest of the shared names waits for all of those, and runs a few at a time: all at
   // once, they take so long that other peers' searches time out.
-  const isDone = () => grantsByKey.size >= PEER_DB_MAX_GRANTS || Date.now() >= deadlineAt;
   const moreEins = chunkArray(uniqueStrings(peerProfiles.flatMap((profile) => profile.eins.slice(1))), PEER_DB_EIN_BATCH_SIZE);
   const worker = async () => {
-    while (moreEins.length && !isDone()) {
+    while (moreEins.length && Date.now() < deadlineAt) {
       appendRows((await peerGrants({ _eins: moreEins.shift() || [], _max: PEER_DB_EIN_QUERY_LIMIT })).rows);
     }
   };
   await Promise.all(Array.from({ length: PEER_DB_SHARED_NAME_SEARCHES_AT_ONCE }, worker));
-  // The search of every state reads the most, so it is last and alone.
-  for (const profile of peerProfiles) {
-    // Without any state, the first one was of every state already.
-    if (!profile.everywhere || !(profile.state || userLocation.state) || isDone()) continue;
+  // The searches of every state read the most, so they are last and one at a time.
+  // Without any state, the first one was of every state already.
+  const everywhere = peerProfiles.filter((profile) => profile.everywhere && (profile.state || userLocation.state));
+  const tried = new Set<PeerProfile>();
+  // The first one can start until the deadline, the others only with time to spare.
+  let startBefore = deadlineAt;
+  while (everywhere.length && Date.now() < startBefore) {
+    startBefore = deadlineAt - PEER_DB_EVERY_STATE_TIME_MS;
+    const profile = everywhere.shift()!;
     const words = profile.tokenSignature;
-    const { rows } = await peerGrants({ _words: granteeNameQuery(words) || '', _state: null, _max: nameLimit });
-    appendRows(rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)));
+    // All are read to find the newest, so fewer would not be found faster.
+    const { rows, timedOut } = await peerGrants({ _words: granteeNameQuery(words) || '', _state: null, _max: PEER_DB_MAX_GRANTS });
+    if (timedOut && !tried.has(profile)) {
+      // Once more after the others: much of what it reads is in memory now.
+      tried.add(profile);
+      everywhere.push(profile);
+      continue;
+    }
+    // Each of those left can have as many.
+    const room = Math.max(0, Math.floor((PEER_DB_MAX_GRANTS - grantsByKey.size) / (everywhere.length + 1)));
+    appendRows(rows.filter((row) => hasWordsInOrder(row.grantee_name || '', words)), room);
   }
 
   return {
