@@ -26,6 +26,8 @@ export const safeSession = {
       const s = store();
       if (s) { s.setItem(key, value); return; }
     } catch { /* fall through to memory */ }
+    // Too large to store, say: an older stored value would be read before this one
+    try { store()?.removeItem(key); } catch { /* ignore */ }
     memory.set(key, value);
   },
   removeItem(key: string): void {

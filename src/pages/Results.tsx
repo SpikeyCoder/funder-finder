@@ -84,7 +84,7 @@ export default function Results() {
 
   // Restore cached results on back-navigation so the page doesn't re-fetch
   const RESULTS_CACHE_KEY = 'ff_results_cache_v3';
-  const cachedResultsOnMount = (() => {
+  const [cachedResultsOnMount] = useState(() => {
     try {
       const raw = safeSession.getItem(RESULTS_CACHE_KEY);
       if (!raw) return null;
@@ -95,7 +95,7 @@ export default function Results() {
       }
     } catch { /* ignore */ }
     return null;
-  })();
+  });
 
   const [matches, setMatches] = useState<Funder[]>(cachedResultsOnMount ?? []);
   const [savedIds, setSavedIds] = useState<string[]>([]);
