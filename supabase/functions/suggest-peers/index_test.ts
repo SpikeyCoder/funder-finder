@@ -43,7 +43,7 @@ async function ask(allowed: boolean | ((key: string) => boolean), token: string 
     assert(url.includes('/rest/v1/foundation_grants'), url);
     searches.push(new URL(url).searchParams.get('purpose_words')!);
     states.push(new URL(url).searchParams.get('grantee_state'));
-    return Response.json([{ grantee_name: 'Robot Tutors', grantee_city: 'Boston', grantee_state: 'MA' }]);
+    return Response.json(['Individuals (aggregate)', 'Robot Tutors'].map((grantee_name) => ({ grantee_name, grantee_city: 'Boston', grantee_state: 'MA' })));
   }) as typeof fetch;
   try {
     const res = await handler(new Request('http://fn.test', {
@@ -105,4 +105,8 @@ Deno.test('only grants in the state served are searched', async () => {
   for (const [locationServed, state] of [['Boston, ma', 'eq.MA'], ['Massachusetts', 'eq.MA'], ['', null]]) {
     assertEquals((await ask(true, null, { mission: 'robotics tutoring', locationServed })).states, [state]);
   }
+});
+
+Deno.test('only organizations are suggested', async () => {
+  assertEquals((await ask(true, null)).answer.peers, ['Robot Tutors']);
 });

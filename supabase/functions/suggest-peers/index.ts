@@ -21,6 +21,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
+import { isGranteeLabel } from '../_shared/grantee_label.ts';
 import { ipRateLimit } from '../_shared/rate_limit.ts';
 import { forPrompt, mayUseAI } from './ai_allowance.ts';
 import { mapAtMost, purposeQuery } from './purpose_search.ts';
@@ -413,7 +414,7 @@ Deno.serve(async (req: Request) => {
     for (const { keyword, rows } of results) {
       for (const row of rows) {
         const rawName = (row.grantee_name || '').trim();
-        if (!rawName || rawName.length < 3) continue;
+        if (!rawName || rawName.length < 3 || isGranteeLabel(rawName)) continue;
 
         const key = normalizeGranteeName(rawName);
         if (!key || key.length < 3) continue;
