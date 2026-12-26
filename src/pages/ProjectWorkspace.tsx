@@ -84,6 +84,8 @@ const FUNDING_TYPES = [
 ];
 
 type GrantStatus = Pick<TrackedGrant, 'status_id' | 'pipeline_statuses'>;
+/** A deadline looked up, what is due when if it isn't simply an application, and the page it is on if not the grant's. */
+type FoundDeadline = { deadline: string; steps: string | null; page?: string };
 type TabType = 'matches' | 'tracker' | 'calendar' | 'peers' | 'settings';
 
 // Format currency amounts
@@ -180,7 +182,7 @@ export default function ProjectWorkspace() {
   const [fetchingDeadline, setFetchingDeadline] = useState(false);
   const [deadlineFetchNote, setDeadlineFetchNote] = useState<string | null>(null);
   // A deadline the lookup isn't sure of, for the person to accept
-  const [suggestedDeadline, setSuggestedDeadline] = useState<string | null>(null);
+  const [suggestedDeadline, setSuggestedDeadline] = useState<FoundDeadline | null>(null);
 
   // External grant modal
   const [addGrantOpen, setAddGrantOpen] = useState(false);
@@ -434,11 +436,8 @@ export default function ProjectWorkspace() {
 
       if (peerNames.length === 0) { setPeers([]); return; }
 
-      const enriched: PeerOrg[] = [];
-      for (let i = 0; i < peerNames.length; i++) {
-        const peerName = peerNames[i];
+      const enriched = await Promise.all(peerNames.map(async (peerName, i): Promise<PeerOrg> => {
         const detail = peerDetails[i];
-        const safeName = peerName.replace(/'/g, "''");
         let matched: any = null;
         const peerState = detail?.state || '';
 
@@ -446,7 +445,7 @@ export default function ProjectWorkspace() {
           const { data: stateMatches } = await supabase
             .from('recipient_organizations')
             .select('ein, name, primary_state, ntee_code, total_funding, funder_count')
-            .ilike('name', `%${safeName}%`).eq('primary_state', peerState)
+            .ilike('name', `%${peerName}%`).eq('primary_state', peerState)
             .order('funder_count', { ascending: false }).limit(1);
           if (stateMatches?.length) matched = stateMatches[0];
         }
@@ -454,7 +453,7 @@ export default function ProjectWorkspace() {
           const { data: stateMatches } = await supabase
             .from('recipient_organizations')
             .select('ein, name, primary_state, ntee_code, total_funding, funder_count')
-            .ilike('name', `%${safeName}%`).in('primary_state', states)
+            .ilike('name', `%${peerName}%`).in('primary_state', states)
             .order('funder_count', { ascending: false }).limit(1);
           if (stateMatches?.length) matched = stateMatches[0];
         }
@@ -465,17 +464,17 @@ export default function ProjectWorkspace() {
           const { data: anyMatches } = await supabase
             .from('recipient_organizations')
             .select('ein, name, primary_state, ntee_code, total_funding, funder_count')
-            .ilike('name', `%${safeName}%`)
+            .ilike('name', `%${peerName}%`)
             .or('source.is.null,grant_count.gt.0')
             .order('funder_count', { ascending: false }).limit(1);
           if (anyMatches?.length) matched = anyMatches[0];
         }
 
-        enriched.push(matched ? {
+        return matched ? {
           name: matched.name || peerName, ein: matched.ein, state: matched.primary_state,
           ntee_code: matched.ntee_code, total_revenue: matched.total_funding, shared_funders: matched.funder_count || 0,
-        } : { name: peerName, state: peerState || undefined });
-      }
+        } : { name: peerName, state: peerState || undefined };
+      }));
       setPeers(enriched);
     } catch (err) {
       console.error('Error loading peers:', err);
@@ -589,16 +588,16 @@ export default function ProjectWorkspace() {
     });
   };
 
-  const saveDeadline = async (grantId: string, deadline: string) => {
+  const saveDeadline = async (grantId: string, { deadline, steps }: FoundDeadline) => {
     const key = `deadline:${grantId}`;
     markSaved(key);
-    const saved = await handleUpdateGrant(grantId, { deadline });
-    if (saved) setSelectedGrant(prev => prev?.id === grantId ? { ...prev, deadline } : prev);
+    const saved = await handleUpdateGrant(grantId, { deadline, deadline_sync_note: steps });
+    if (saved) setSelectedGrant(prev => prev?.id === grantId ? { ...prev, deadline, deadline_sync_note: steps } : prev);
     else markUnsaved(key, grantId, 'The deadline');
     return saved;
   };
 
-  const acceptDeadline = async (grantId: string, deadline: string) => {
+  const acceptDeadline = async (grantId: string, deadline: FoundDeadline) => {
     setDeadlineFetchNote(null);
     // It stays until it is saved, unless another lookup has replaced it
     if (await saveDeadline(grantId, deadline) && openGrantId.current === grantId) {
@@ -624,13 +623,15 @@ export default function ProjectWorkspace() {
       if (!resp.ok && resp.status !== 400) throw new Error(`Lookup failed: ${resp.status}`);
       const data = await resp.json();
       if (data.deadline) {
+        const page = data.url && data.url !== selectedGrant.grant_url ? data.url : undefined;
+        const found: FoundDeadline = { deadline: data.deadline, steps: data.steps ?? null, page };
         const day = showDay(data.deadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US');
         if (!data.sure) {
-          showNote(isPast(data.deadline)
+          showNote((isPast(data.deadline)
             ? `The page gives ${day}, which has passed.`
-            : `It may be ${day}. Check the grant's page.`);
-          if (openGrantId.current === selectedGrant.id) setSuggestedDeadline(data.deadline);
-        } else if (await saveDeadline(selectedGrant.id, data.deadline)) {
+            : `It may be ${day}. Check ${page ? 'the page it was found on' : "the grant's page"}.`) + (data.steps ? ` ${data.steps}.` : ''));
+          if (openGrantId.current === selectedGrant.id) setSuggestedDeadline(found);
+        } else if (await saveDeadline(selectedGrant.id, found)) {
           showNote(`Set to ${day}`);
         } else {
           showNote(`Found ${day}, but it wasn't saved. Try again.`);
@@ -2214,17 +2215,30 @@ export default function ProjectWorkspace() {
                           </button>
                         )}
                       </div>
+                      {selectedGrant.deadline && selectedGrant.deadline_sync_note && (
+                        <p className="text-xs text-gray-300 mt-0.5">{selectedGrant.deadline_sync_note}</p>
+                      )}
                       {deadlineFetchNote ? (
                         <p role="status" className="text-xs text-gray-400 mt-0.5">{deadlineFetchNote}</p>
                       ) : isUnsaved(`deadline:${selectedGrant.id}`) && (
                         <p role="alert" className="text-xs text-red-400 mt-0.5">The deadline found wasn't saved. Try again.</p>
+                      )}
+                      {suggestedDeadline?.page && (
+                        <a
+                          href={suggestedDeadline.page}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-blue-400 hover:text-blue-300 underline mt-0.5 mr-3"
+                        >
+                          See the page
+                        </a>
                       )}
                       {suggestedDeadline && (
                         <button
                           onClick={() => acceptDeadline(selectedGrant.id, suggestedDeadline)}
                           className="text-xs text-blue-400 hover:text-blue-300 underline mt-0.5"
                         >
-                          Use {showDay(suggestedDeadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US')}
+                          Use {showDay(suggestedDeadline.deadline, { month: 'long', day: 'numeric', year: 'numeric' }, 'en-US')}
                         </button>
                       )}
                     </div>

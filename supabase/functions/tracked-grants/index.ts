@@ -262,7 +262,11 @@ Deno.serve(async (req: Request) => {
       if (body.funder_name !== undefined) updates.funder_name = body.funder_name;
       if (body.grant_title !== undefined) updates.grant_title = body.grant_title;
       if (body.amount !== undefined) updates.amount = body.amount ? parseFloat(body.amount) : null;
-      if (body.deadline !== undefined) updates.deadline = body.deadline || null;
+      if (body.deadline !== undefined) {
+        updates.deadline = body.deadline || null;
+        // What was said about the date before doesn't hold for this one
+        updates.deadline_sync_note = body.deadline && body.deadline_sync_note ? String(body.deadline_sync_note).slice(0, 500) : null;
+      }
       if (body.grant_url !== undefined) updates.grant_url = body.grant_url || null;
       if (body.notes !== undefined) updates.notes = body.notes;
       if (body.awarded_amount !== undefined) updates.awarded_amount = body.awarded_amount ? parseFloat(body.awarded_amount) : null;
